@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;color:#fff;font:15px/1.8 Vazirmatn,Tahoma,sans-serif;
+ background:radial-gradient(circle at 15% 20%,#14b8a6 0,transparent 38%),radial-gradient(circle at 85% 80%,#7c5cff 0,transparent 42%),#0d1b2e fixed}
+main{position:relative;width:100%;max-width:{% if form.first_name %}640px{% else %}400px{% endif %};padding:58px 24px 24px;border-radius:22px;
+ background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);box-shadow:0 20px 50px rgba(0,0,0,.3);
+ -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+h1{font-size:1.4rem;margin:0 0 10px}
+.phone{position:absolute;top:14px;left:18px;padding:2px 12px;border-radius:99px;background:rgba(0,0,0,.25);font-size:.85rem}
+.sr-only{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+.fields>div:has(textarea){grid-column:1/-1}
+label{display:block;font-weight:700}
+input,select,textarea{width:100%;padding:10px 12px;font:inherit;color:#fff;background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.22);border-radius:12px}
+select option{background:#14243a}
+::placeholder{color:#b9c6d6}
+:focus-visible{outline:3px solid #5eead4;outline-offset:2px}
+details{margin-top:16px;border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:0 14px}
+summary{cursor:pointer;padding:12px 0;font-weight:700}
+details[open]{padding-bottom:14px}
+button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:12px;background:#5eead4;color:#082f2b;font:700 1rem Vazirmatn,Tahoma,sans-serif;cursor:pointer}
+button.link{background:none;color:#a7f3e8;margin-top:6px}
+a{color:#a7f3e8}
+.note{background:rgba(250,204,21,.22);padding:8px 12px;border-radius:10px}
+.errorlist{color:#ffc2c2;margin:4px 0;padding:0;list-style:none}
+small ul{padding-inline-start:18px}
+</style>
+</head>
+<body>
+<main>
+  <h1>{{ title }}</h1>
+  {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
+  {% for m in messages %}<p class="note">{{ m }}</p>{% endfor %}
+  {% if debug_code %}<p class="note">کد تست (به‌جای پیامک): <b dir="ltr">{{ debug_code }}</b></p>{% endif %}
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% if username %}
+      <span class="phone" dir="ltr">{{ username }}</span>
+      <input class="sr-only" name="username" value="{{ username }}" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
+    {% endif %}
+    {% if form.main %}
+      <div class="fields">
+        {% for field in form %}{% if field.name in form.main %}{% include "accounts/_field.html" %}{% endif %}{% endfor %}
+      </div>
+      <details {% if form.extra_has_errors %}open{% endif %}>
+        <summary>تکمیل پروفایل کاربری (اختیاری)</summary>
+        <div class="fields">
+          {% for field in form %}{% if field.name not in form.main %}{% include "accounts/_field.html" %}{% endif %}{% endfor %}
+        </div>
+      </details>
+    {% else %}
+      <div class="fields">
+        {% for field in form %}{% include "accounts/_field.html" %}{% endfor %}
+      </div>
+    {% endif %}
+    <button>{{ button }}</button>
+  </form>
+
+  {% if options %}
+    <form method="post" action="{% url 'accounts:request_otp' %}">{% csrf_token %}
+      <button class="link" name="purpose" value="login">ورود با رمز یک‌بارمصرف</button>
+      <button class="link" name="purpose" value="reset">فراموشی رمز عبور</button>
+    </form>
+  {% endif %}
+  {% if resend %}
+    <form method="post" action="{% url 'accounts:request_otp' %}">{% csrf_token %}
+      <button class="link" name="purpose" value="{{ resend }}">ارسال مجدد کد</button>
+    </form>
+  {% endif %}
+  {% if account %}
+    <p><a href="{% url 'accounts:change_password' %}">تغییر رمز عبور</a></p>
+    <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button class="link">خروج از حساب</button></form>
+  {% elif request.resolver_match.url_name != "start" %}
+    {% if request.user.is_authenticated %}<a href="{% url 'accounts:profile' %}">بازگشت به پروفایل</a>
+    {% else %}<a href="{% url 'accounts:start' %}">تغییر شماره</a>{% endif %}
+  {% endif %}
+</main>
+{% if form.birth_date %}
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@majidh1/jalalidatepicker@1.0.0/dist/jalalidatepicker.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/@majidh1/jalalidatepicker@1.0.0/dist/jalalidatepicker.min.js"></script>
+  <script>jalaliDatepicker.startWatch({minDate: "attr", maxDate: "attr", zIndex: 99999});</script>
+{% endif %}
+</body>
+</html>
