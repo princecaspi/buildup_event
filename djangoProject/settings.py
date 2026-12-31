@@ -40,6 +40,10 @@ INSTALLED_APPS = [
     "app.apps.AppConfig",
     'jalali_date',
 ]
+AUTH_USER_MODEL = 'app.User'
+LOGIN_URL = 'app:otp_request'
+LOGIN_REDIRECT_URL = 'app:dashboard'
+LOGOUT_REDIRECT_URL = 'app:landing'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -75,6 +79,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'hamzad.context_processors.hamzad_globals',
             ],
         },
     },
@@ -115,14 +120,22 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 # https://docs.djangoproject.com/en/4.2/topics/i18n/
-
-LANGUAGE_CODE = 'en-us'
-
+LANGUAGE_CODE = 'fa'
 TIME_ZONE = 'Asia/Tehran'
-
 USE_I18N = True
-
 USE_TZ = True
+
+JALALI_DATE_DEFAULTS = {
+    'LIST_DISPLAY_AUTO_CONVERT': False,
+    'Strftime': {
+        'date': '%Y/%m/%d',
+        'datetime': '%H:%M:%S _ %Y/%m/%d',
+    },
+    'Static': {
+        'js': ['admin/js/django_jalali.min.js'],
+        'css': {'all': ['admin/css/django_jalali.min.css']},
+    },
+}
 
 
 # Static files (CSS, JavaScript, Images)

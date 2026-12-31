@@ -1,0 +1,353 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}شروع کار (مرحله {{ step }} از {{ total_steps }}) — همزاد{% endblock %}
+{% block page_title %}راه‌اندازی اولیه همزاد{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-9 col-xl-8">
+
+    <!-- نوار پیشرفت ۴ مرحله -->
+    <div class="glass-card p-3 p-md-4 mb-4">
+      <div class="d-flex justify-content-between align-items-center mb-2 small">
+        <span class="fw-bold text-white">مرحله {{ step }} از {{ total_steps }}</span>
+        <span class="text-accent fw-bold">{{ progress_pct }}٪</span>
+      </div>
+      <div class="progress mb-3" style="height: 8px; background: rgba(255,255,255,0.08);">
+        <div class="progress-bar bg-success" style="width: {{ progress_pct }}%;"></div>
+      </div>
+      <div class="row text-center x-small g-2">
+        <div class="col-3 {% if step >= 1 %}text-accent fw-bold{% else %}text-teal-muted{% endif %}">۱. نام و رضایت‌ها</div>
+        <div class="col-3 {% if step >= 2 %}text-accent fw-bold{% else %}text-teal-muted{% endif %}">۲. پروفایل مالی</div>
+        <div class="col-3 {% if step >= 3 %}text-accent fw-bold{% else %}text-teal-muted{% endif %}">۳. حساب‌ها</div>
+        <div class="col-3 {% if step >= 4 %}text-accent fw-bold{% else %}text-teal-muted{% endif %}">۴. اولین هدف</div>
+      </div>
+    </div>
+
+    <div class="glass-card p-4 p-md-5">
+      {% if step == 1 %}
+      <h2 class="h5 fw-bold text-white mb-1">آشنایی اولیه و شفافیت حریم خصوصی</h2>
+      <p class="small text-teal-muted mb-4">
+        همزاد فقط داده‌هایی را می‌خواند که شما اجازه دهید و هر زمان در بخش پروفایل می‌توانید هر رضایت را لغو کنید.
+      </p>
+
+      <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="row g-3 mb-4">
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.first_name.label }}</label>
+            {{ form.first_name }}
+            {% if form.first_name.errors %}<div class="text-danger x-small mt-1">{{ form.first_name.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.last_name.label }}</label>
+            {{ form.last_name }}
+            {% if form.last_name.errors %}<div class="text-danger x-small mt-1">{{ form.last_name.errors|join:" " }}</div>{% endif %}
+          </div>
+        </div>
+
+        <h3 class="h6 fw-bold text-white mb-3">رضایت‌های دسترسی (اختیاری و قابل‌لغو)</h3>
+        <div class="row g-3 mb-4">
+          {% for value, label in form.consents.field.choices %}
+          <div class="col-md-6">
+            <label class="d-flex align-items-start gap-3 p-3 rounded-4 border border-glass h-100"
+                   style="cursor: pointer; background: rgba(4, 20, 33, 0.55);">
+              <input class="form-check-input mt-1 flex-shrink-0"
+                     type="checkbox"
+                     name="consents"
+                     value="{{ value }}"
+                     {% if value in selected_consents %}checked{% endif %}>
+              <div>
+                <div class="fw-semibold text-white small">{{ label }}</div>
+                <div class="x-small text-teal-muted mt-1">
+                  {% for k, meta in consent_meta.items %}
+                    {% if k == value %}{{ meta.desc }}{% endif %}
+                  {% endfor %}
+                </div>
+              </div>
+            </label>
+          </div>
+          {% endfor %}
+        </div>
+
+        <div class="d-flex justify-content-end">
+          <button type="submit" class="btn btn-accent px-4">
+            ذخیره و مرحله بعد <i class="bi bi-arrow-left ms-1"></i>
+          </button>
+        </div>
+      </form>
+
+      {% elif step == 2 %}
+      <h2 class="h5 fw-bold text-white mb-1">پروفایل مالی شما</h2>
+      <p class="small text-teal-muted mb-4">
+        این اطلاعات کمک می‌کند تا زمانی که سابقهٔ تراکنش کمی دارید، همزاد از الگوی افراد مشابه کمک بگیرد.
+      </p>
+
+      <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="row g-3 mb-4">
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.marital_status.label }}</label>
+            {{ form.marital_status }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.dependents.label }}</label>
+            {{ form.dependents }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.housing.label }}</label>
+            {{ form.housing }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.city_tier.label }}</label>
+            {{ form.city_tier }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.employment.label }}</label>
+            {{ form.employment }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.emergency_months_target.label }}</label>
+            {{ form.emergency_months_target }}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.monthly_income.label }}</label>
+            {{ form.monthly_income }}
+            {% if form.monthly_income.errors %}<div class="text-danger x-small mt-1">{{ form.monthly_income.errors|join:" " }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label small text-teal-muted d-block mb-2">سطح ریسک‌پذیری مالی شما</label>
+          <div class="row g-2">
+            {% for radio in form.risk_level %}
+            <div class="col-6 col-sm">
+              <label class="d-block text-center p-2 rounded-3 border border-glass small h-100"
+                     style="cursor: pointer; background: rgba(4, 20, 33, 0.55);">
+                {{ radio.tag }}
+                <div class="mt-1 text-white">{{ radio.choice_label }}</div>
+              </label>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between">
+          <a href="{% url 'accounts:onboarding_step' step=1 %}" class="btn btn-glass px-4">مرحله قبل</a>
+          <button type="submit" class="btn btn-accent px-4">
+            ذخیره و مرحله بعد <i class="bi bi-arrow-left ms-1"></i>
+          </button>
+        </div>
+      </form>
+
+      {% elif step == 3 %}
+      <h2 class="h5 fw-bold text-white mb-1">حساب‌های بانکی و نقدی</h2>
+      <p class="small text-teal-muted mb-4">
+        هر حساب منبع دادهٔ خودش را دارد (API، پیامک، صورت‌حساب یا دستی). هیچ کاربری جا نمی‌ماند.
+      </p>
+
+      {% if existing_accounts %}
+      <div class="mb-4">
+        <div class="small text-teal-muted mb-2">حساب‌های ثبت‌شدهٔ قبلی شما:</div>
+        <div class="d-flex flex-wrap gap-2">
+          {% for acc in existing_accounts %}
+            <span class="badge bg-secondary-subtle text-white border border-glass py-2 px-3">
+              {{ acc.title }} ({{ acc.balance|toman }})
+            </span>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <form method="post" novalidate id="onboarding-accounts-form">
+        {% csrf_token %}
+        {{ formset.management_form }}
+
+        <div id="account-rows" class="d-flex flex-column gap-3 mb-3">
+          {% for f in formset %}
+          <div class="account-row p-3 rounded-4 border border-glass" style="background: rgba(4, 20, 33, 0.55);">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="small fw-bold text-accent">حساب جدید</span>
+              <button type="button" class="btn btn-sm btn-outline-danger border-0 js-remove-row">
+                <i class="bi bi-trash"></i> حذف ردیف
+              </button>
+            </div>
+            <div class="row g-3">
+              <div class="col-md-4">
+                <label class="form-label x-small text-teal-muted">{{ f.title.label }}</label>
+                {{ f.title }}
+                {% if f.title.errors %}<div class="text-danger x-small mt-1">{{ f.title.errors|join:" " }}</div>{% endif %}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label x-small text-teal-muted">{{ f.bank_name.label }}</label>
+                {{ f.bank_name }}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label x-small text-teal-muted">{{ f.last4.label }}</label>
+                {{ f.last4 }}
+                {% if f.last4.errors %}<div class="text-danger x-small mt-1">{{ f.last4.errors|join:" " }}</div>{% endif %}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label x-small text-teal-muted">{{ f.kind.label }}</label>
+                {{ f.kind }}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label x-small text-teal-muted">{{ f.source.label }}</label>
+                {{ f.source }}
+                {% if f.source.errors %}<div class="text-danger x-small mt-1">{{ f.source.errors|join:" " }}</div>{% endif %}
+              </div>
+              <div class="col-md-4">
+                <label class="form-label x-small text-teal-muted">{{ f.balance.label }}</label>
+                {{ f.balance }}
+                {% if f.balance.errors %}<div class="text-danger x-small mt-1">{{ f.balance.errors|join:" " }}</div>{% endif %}
+              </div>
+            </div>
+            <div class="d-none">{{ f.DELETE }}</div>
+          </div>
+          {% endfor %}
+        </div>
+
+        <button type="button" id="add-account-row" class="btn btn-glass btn-sm mb-4">
+          <i class="bi bi-plus-lg me-1"></i>افزودن حساب دیگر
+        </button>
+
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <a href="{% url 'accounts:onboarding_step' step=2 %}" class="btn btn-glass px-4">مرحله قبل</a>
+          <div class="d-flex gap-2">
+            <button type="submit" name="skip_step" value="1" class="btn btn-outline-light border-glass">
+              رد کردن و ادامه
+            </button>
+            <button type="submit" class="btn btn-accent px-4">
+              ذخیره حساب‌ها و ادامه <i class="bi bi-arrow-left ms-1"></i>
+            </button>
+          </div>
+        </div>
+      </form>
+
+      <template id="empty-account-template">
+        <div class="account-row p-3 rounded-4 border border-glass" style="background: rgba(4, 20, 33, 0.55);">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="small fw-bold text-accent">حساب جدید</span>
+            <button type="button" class="btn btn-sm btn-outline-danger border-0 js-remove-row">
+              <i class="bi bi-trash"></i> حذف ردیف
+            </button>
+          </div>
+          <div class="row g-3">
+            <div class="col-md-4"><label class="form-label x-small text-teal-muted">{{ formset.empty_form.title.label }}</label>{{ formset.empty_form.title }}</div>
+            <div class="col-md-4"><label class="form-label x-small text-teal-muted">{{ formset.empty_form.bank_name.label }}</label>{{ formset.empty_form.bank_name }}</div>
+            <div class="col-md-4"><label class="form-label x-small text-teal-muted">{{ formset.empty_form.last4.label }}</label>{{ formset.empty_form.last4 }}</div>
+            <div class="col-md-4"><label class="form-label x-small text-teal-muted">{{ formset.empty_form.kind.label }}</label>{{ formset.empty_form.kind }}</div>
+            <div class="col-md-4"><label class="form-label x-small text-teal-muted">{{ formset.empty_form.source.label }}</label>{{ formset.empty_form.source }}</div>
+            <div class="col-md-4"><label class="form-label x-small text-teal-muted">{{ formset.empty_form.balance.label }}</label>{{ formset.empty_form.balance }}</div>
+          </div>
+          <div class="d-none">{{ formset.empty_form.DELETE }}</div>
+        </div>
+      </template>
+
+      {% elif step == 4 %}
+      <h2 class="h5 fw-bold text-white mb-1">اولین هدف مالی‌ات را بساز</h2>
+      <p class="small text-teal-muted mb-4">
+        داشتن یک هدف مشخص (مثل خرید خودرو یا ساخت صندوق اضطراری) باعث می‌شود جهان‌های موازی دقیقاً زمان رسیدن به آن را بسنجند.
+      </p>
+
+      {% if existing_goals %}
+      <div class="mb-3">
+        <div class="small text-teal-muted mb-2">هدف‌های ثبت‌شده:</div>
+        <div class="d-flex flex-wrap gap-2">
+          {% for g in existing_goals %}
+            <span class="badge bg-success-subtle text-success border border-success-subtle py-2 px-3">
+              {{ g.title }} ({{ g.target_amount|toman }})
+            </span>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="row g-3 mb-4">
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.title.label }}</label>
+            {{ form.title }}
+            {% if form.title.errors %}<div class="text-danger x-small mt-1">{{ form.title.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.kind.label }}</label>
+            {{ form.kind }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.target_amount.label }}</label>
+            {{ form.target_amount }}
+            {% if form.target_amount.errors %}<div class="text-danger x-small mt-1">{{ form.target_amount.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.saved_amount.label }}</label>
+            {{ form.saved_amount }}
+            {% if form.saved_amount.errors %}<div class="text-danger x-small mt-1">{{ form.saved_amount.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.target_date.label }}</label>
+            {{ form.target_date }}
+            {% if form.target_date.errors %}<div class="text-danger x-small mt-1">{{ form.target_date.errors|join:" " }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <a href="{% url 'accounts:onboarding_step' step=3 %}" class="btn btn-glass px-4">مرحله قبل</a>
+          <div class="d-flex gap-2">
+            <button type="submit" name="skip_step" value="1" class="btn btn-outline-light border-glass">
+              بعداً می‌سازم و ورود به داشبورد
+            </button>
+            <button type="submit" class="btn btn-accent px-4">
+              ثبت هدف و ورود به همزاد <i class="bi bi-check-lg ms-1"></i>
+            </button>
+          </div>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% if step == 3 %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const container = document.getElementById("account-rows");
+  const addBtn = document.getElementById("add-account-row");
+  const tpl = document.getElementById("empty-account-template");
+  const totalInput = document.getElementById("id_acc-TOTAL_FORMS");
+  if (!container || !addBtn || !tpl || !totalInput) return;
+
+  addBtn.addEventListener("click", function () {
+    const idx = parseInt(totalInput.value, 10);
+    const html = tpl.innerHTML.replace(/__prefix__/g, idx);
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = html.trim();
+    container.appendChild(wrapper.firstElementChild);
+    totalInput.value = idx + 1;
+  });
+
+  container.addEventListener("click", function (e) {
+    const removeBtn = e.target.closest(".js-remove-row");
+    if (!removeBtn) return;
+    const row = removeBtn.closest(".account-row");
+    const delCheckbox = row.querySelector('input[type="checkbox"][name$="-DELETE"]');
+    if (delCheckbox) delCheckbox.checked = true;
+    row.classList.add("d-none");
+  });
+
+  container.addEventListener("change", function (e) {
+    if (!e.target.classList.contains("js-account-kind")) return;
+    const row = e.target.closest(".account-row");
+    const sourceSel = row.querySelector(".js-account-source");
+    if (e.target.value === "cash" && sourceSel) {
+      sourceSel.value = "manual";
+    }
+  });
+});
+</script>
+{% endif %}
+{% endblock %}
