@@ -1,15 +1,15 @@
+import datetime
+from decimal import Decimal
 from functools import wraps
+import re
 
+import jdatetime
+
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
-import datetime
-import re
-from django.utils.http import url_has_allowed_host_and_scheme
-import jdatetime
-
-from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.paginator import Paginator
@@ -19,9 +19,8 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-
-from decimal import Decimal
 
 from .forms import (
     BalanceAdjustForm,
@@ -77,22 +76,12 @@ from .models import (
     SimulationResult,
     Transaction,
     User,
-    WeatherState,
     add_jalali_months,
     aware_start_of_day,
     normalize_persian,
 )
+from .otp import send_otp, verify_otp
 from .services.alerts import refresh_user_alerts
-from .services.peers import estimate_category_distributions
-from .services.purchase import evaluate_purchase_check
-from .services.recommender import generate_recommendations
-from .services.simulator import (
-    calculate_loan_installment,
-    ensure_baseline_scenario,
-    run_scenario_simulation,
-    simulate_30d_weather,
-)
-
 from .services.ingestion import (
     apply_balance_delta,
     categorize_transaction,
@@ -103,6 +92,7 @@ from .services.ingestion import (
     retry_raw_record,
     simulate_bank_api_sync,
 )
+from .services.peers import estimate_category_distributions
 from .services.planning import (
     JALALI_MONTH_NAMES,
     detect_recurring_candidates,
@@ -111,8 +101,16 @@ from .services.planning import (
     get_upcoming_recurring_items,
     shift_jalali_month,
 )
+from .services.purchase import evaluate_purchase_check
+from .services.recommender import generate_recommendations
+from .services.simulator import (
+    calculate_loan_installment,
+    ensure_baseline_scenario,
+    run_scenario_simulation,
+    simulate_30d_weather,
+)
 
-from .otp import send_otp, verify_otp
+
 DEMO_SARA_PHONE = "09120000000"
 
 CONSENT_DESCRIPTIONS = {
@@ -138,6 +136,37 @@ CONSENT_DESCRIPTIONS = {
     },
 }
 
+ALERT_ACTION_URL_MAP = {
+    Alert.Kind.WEATHER: "accounts:scenario_compare",
+    Alert.Kind.COLLISION: "accounts:recurring_list",
+    Alert.Kind.BUDGET: "accounts:budget_list",
+    Alert.Kind.IDLE_CASH: "accounts:recommendation_list",
+    Alert.Kind.LEAK: "accounts:scenario_compare",
+    Alert.Kind.COOLING_OFF: "accounts:purchase_check",
+    Alert.Kind.REVIEW: "accounts:transaction_review",
+}
+
+SCENARIO_PALETTE = [
+    "#0d6efd",  # آبی
+    "#198754",  # سبز
+    "#fd7e14",  # نارنجی
+    "#6f42c1",  # بنفش
+    "#dc3545",  # قرمز
+    "#20c997",  # فیروزه‌ای
+]
+
+
+# ==================== توابع کمکی مشترک ====================
+
+
+def _safe_next_url(request):
+    next_url = request.POST.get("next") or request.GET.get("next")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return next_url
+    return None
+
 
 def _after_login_redirect(user):
     """هدایت هوشمند پس از ورود: اگر شروع کار کامل نشده به ویزارد، وگرنه به داشبورد."""
@@ -145,6 +174,48 @@ def _after_login_redirect(user):
     if not profile_obj.onboarding_completed:
         return redirect("accounts:onboarding_step", step=1)
     return redirect("accounts:dashboard")
+
+
+def _alert_action_url(kind: str) -> str:
+    url_name = ALERT_ACTION_URL_MAP.get(kind, "accounts:alert_list")
+    return reverse(url_name)
+
+
+def _rial_to_toman_int(val: int) -> int:
+    return int(round((val or 0) / 10))
+
+
+def _get_latest_horizon(scenario: Scenario) -> int:
+    latest = scenario.results.first()
+    if latest and latest.horizon_months in (12, 24, 36):
+        return latest.horizon_months
+    return 12
+
+
+def _ensure_scenario_result(scenario: Scenario) -> SimulationResult:
+    res = scenario.results.first()
+    if not res:
+        res = run_scenario_simulation(scenario, horizon_months=12, runs=500, save=True)
+    return res
+
+
+def _learn_merchant_rule_from_tx(user, tx: Transaction, category: Category | None):
+    """ثبت یا به‌روزرسانی قانون پذیرنده از روی انتخاب کاربر."""
+    if not category:
+        return
+    raw_kw = (tx.merchant or tx.description or "").strip()
+    kw = normalize_persian(raw_kw)[:100]
+    if len(kw) < 2:
+        return
+    rule, created = MerchantRule.objects.get_or_create(
+        user=user,
+        keyword=kw,
+        direction=tx.direction,
+        defaults={"category": category, "hit_count": 1},
+    )
+    if not created and rule.category_id != category.pk:
+        rule.category = category
+        rule.save(update_fields=["category"])
 
 
 def page(request, form, title, button, **extra):
@@ -169,6 +240,9 @@ def start_otp(request, purpose):
     if not send_otp(request, request.session["phone"], purpose):
         messages.info(request, "کد قبلاً ارسال شده؛ برای کد جدید یک دقیقه صبر کنید.")
     return redirect("accounts:verify")
+
+
+# ==================== احراز هویت ====================
 
 
 def start(request):
@@ -231,8 +305,15 @@ def verify(request):
             request.session["verified"] = purpose
             return redirect("accounts:register" if purpose == "register" else "accounts:reset")
         form.add_error("code", "کد نادرست یا منقضی شده است.")
-    return page(request, form, "کد تأیید", "تأیید کد", subtitle=f"کد ارسال‌شده به {phone}",
-                debug_code=request.session.get("debug_code"), resend=purpose)
+    return page(
+        request,
+        form,
+        "کد تأیید",
+        "تأیید کد",
+        subtitle=f"کد ارسال‌شده به {phone}",
+        debug_code=request.session.get("debug_code"),
+        resend=purpose,
+    )
 
 
 @need_phone
@@ -296,6 +377,7 @@ def sign_out(request):
     logout(request)
     messages.info(request, "با موفقیت از حساب کاربری خارج شدید.")
     return redirect("accounts:landing")
+
 
 # ==================== ویوهای گام ۲: فرود، دمو، ویزارد شروع کار، پروفایل مالی و رضایت‌ها ====================
 
@@ -519,20 +601,7 @@ def consent_revoke_view(request, pk: int):
     return redirect("accounts:consents")
 
 
-ALERT_ACTION_URL_MAP = {
-    Alert.Kind.WEATHER: "accounts:scenario_compare",
-    Alert.Kind.COLLISION: "accounts:recurring_list",
-    Alert.Kind.BUDGET: "accounts:budget_list",
-    Alert.Kind.IDLE_CASH: "accounts:recommendation_list",
-    Alert.Kind.LEAK: "accounts:scenario_compare",
-    Alert.Kind.COOLING_OFF: "accounts:purchase_check",
-    Alert.Kind.REVIEW: "accounts:transaction_review",
-}
-
-
-def _alert_action_url(kind: str) -> str:
-    url_name = ALERT_ACTION_URL_MAP.get(kind, "accounts:alert_list")
-    return reverse(url_name)
+# ==================== داشبورد صبحگاهی کامل (گام ۹) ====================
 
 
 @login_required
@@ -545,10 +614,7 @@ def dashboard_view(request):
 
     # ۱. اطمینان از وجود سناریوی پایه/منتخب، هواشناسی ۳۰ روزه و هشدارهای تازه
     baseline = ensure_baseline_scenario(user)
-    active_scenario = (
-        Scenario.objects.filter(user=user, is_selected=True).first()
-        or baseline
-    )
+    active_scenario = Scenario.objects.filter(user=user, is_selected=True).first() or baseline
     sim_result = _ensure_scenario_result(active_scenario)
     weather_info = simulate_30d_weather(user, scenario=active_scenario)
     refresh_user_alerts(user)
@@ -651,9 +717,7 @@ def dashboard_view(request):
     )
     leak_annual_est = int((top_leak["total"] / 3) * 12) if top_leak and top_leak["total"] else 0
 
-    # فرم مودال ثبت خرج سریع
     quick_tx_form = TransactionForm(user=user, initial={"direction": Direction.OUT})
-
     first_collision = weather_info["collision_dates"][0] if weather_info["collision_dates"] else None
 
     return render(
@@ -694,6 +758,7 @@ def dashboard_view(request):
             "can_reset_demo": settings.DEBUG,
         },
     )
+
 
 # ==================== ویوهای گام ۳: حساب‌ها، دسته‌بندی‌ها و قوانین پذیرنده ====================
 
@@ -983,7 +1048,6 @@ def rule_test_api_view(request):
     matches = []
     for r in qs:
         if r.keyword and r.keyword in norm_text:
-            # اولویت: تطابق دقیق جهت > طول نشانه (مثلاً «اسنپ فود» دقیق‌تر از «اسنپ») > تعداد استفاده
             priority = (1 if (direction and r.direction == direction) else 0, len(r.keyword), r.hit_count)
             matches.append((priority, r))
 
@@ -1010,26 +1074,9 @@ def rule_test_api_view(request):
             "all_matches": serialized,
         }
     )
+
+
 # ==================== ویوهای گام ۴: تراکنش‌ها، صف «برای چه بود؟» و مرکز ورود داده ====================
-
-
-def _learn_merchant_rule_from_tx(user, tx: Transaction, category: Category | None):
-    """ثبت یا به‌روزرسانی قانون پذیرنده از روی انتخاب کاربر."""
-    if not category:
-        return
-    raw_kw = (tx.merchant or tx.description or "").strip()
-    kw = normalize_persian(raw_kw)[:100]
-    if len(kw) < 2:
-        return
-    rule, created = MerchantRule.objects.get_or_create(
-        user=user,
-        keyword=kw,
-        direction=tx.direction,
-        defaults={"category": category, "hit_count": 1},
-    )
-    if not created and rule.category_id != category.pk:
-        rule.category = category
-        rule.save(update_fields=["category"])
 
 
 @login_required
@@ -1075,7 +1122,6 @@ def transaction_list_view(request):
         elif cd.get("jyear"):
             qs = qs.in_jalali_year(int(cd["jyear"]))
 
-    # خلاصه مالی دوره با حذف انتقال‌های داخلی
     real_qs = qs.real_flow()
     agg = real_qs.aggregate(
         total_in=Sum("amount", filter=Q(direction=Direction.IN)),
@@ -1104,42 +1150,6 @@ def transaction_list_view(request):
             "page_obj": page_obj,
             "summary": summary,
             "query_string": query_params.urlencode(),
-        },
-    )
-
-    # ==================== ویوهای گام ۵: اقساط و تعهدات، بودجه ماه جلالی و هدف‌ها ====================
-
-
-@login_required
-def recurring_list_view(request):
-    all_items = (
-        RecurringItem.objects.filter(user=request.user)
-        .select_related("account", "category")
-        .order_by("-is_active", "next_due", "title")
-    )
-
-    unconfirmed_items = [i for i in all_items if not i.confirmed]
-    confirmed_items = [i for i in all_items if i.confirmed]
-
-    income_items = [i for i in confirmed_items if i.direction == Direction.IN]
-    expense_items = [i for i in confirmed_items if i.direction == Direction.OUT]
-
-    monthly_in_est = sum(int(i.amount / max(1, i.interval_months)) for i in income_items if i.is_active)
-    monthly_out_est = sum(int(i.amount / max(1, i.interval_months)) for i in expense_items if i.is_active)
-
-    upcoming_timeline = get_upcoming_recurring_items(request.user, days=30)
-
-    return render(
-        request,
-        "accounts/planning/recurring_list.html",
-        {
-            "unconfirmed_items": unconfirmed_items,
-            "income_items": income_items,
-            "expense_items": expense_items,
-            "upcoming_timeline": upcoming_timeline,
-            "monthly_in_est": monthly_in_est,
-            "monthly_out_est": monthly_out_est,
-            "monthly_net_est": monthly_in_est - monthly_out_est,
         },
     )
 
@@ -1184,37 +1194,14 @@ def transaction_create_view(request):
                 _learn_merchant_rule_from_tx(request.user, tx, tx.category)
 
         messages.success(request, "تراکنش با موفقیت ثبت و موجودی حساب به‌روزرسانی شد.")
-        next_url = request.POST.get("next") or request.GET.get("next")
-        if url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        next_url = _safe_next_url(request)
+        if next_url:
             return redirect(next_url)
         return redirect("accounts:transaction_list")
 
     return render(
         request,
         "accounts/transactions/form.html",
-        {"form": form, "is_edit": False},
-    )
-
-    @login_required
-    def recurring_create_view(request):
-    initial = {}
-    if request.GET.get("direction") in (Direction.IN, Direction.OUT):
-        initial["direction"] = request.GET["direction"]
-
-    form = RecurringItemForm(request.POST or None, user=request.user, initial=initial)
-    if request.method == "POST" and form.is_valid():
-        item = form.save(commit=False)
-        item.user = request.user
-        item.confirmed = True
-        item.detected_automatically = False
-        item.due_day = jdatetime.date.fromgregorian(date=item.next_due).day
-        item.save()
-        messages.success(request, f"«{item.title}» در تقویم تعهدات و درآمدها ثبت شد.")
-        return redirect("accounts:recurring_list")
-
-    return render(
-        request,
-        "accounts/planning/recurring_form.html",
         {"form": form, "is_edit": False},
     )
 
@@ -1230,7 +1217,6 @@ def transaction_edit_view(request, pk: int):
     form = TransactionForm(request.POST or None, instance=tx, user=request.user)
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
-            # برگرداندن اثر قبلی روی حساب قبلی
             apply_balance_delta(old_account, old_direction, old_amount, sign=-1)
 
             updated = form.save(commit=False)
@@ -1250,7 +1236,6 @@ def transaction_edit_view(request, pk: int):
 
             updated.save()
 
-            # اعمال اثر جدید روی حساب جدید (اگر همان حساب باشد، reload برای دقت موجودی)
             target_account = BankAccount.objects.get(pk=updated.account_id)
             apply_balance_delta(target_account, updated.direction, updated.amount, sign=1)
 
@@ -1265,90 +1250,6 @@ def transaction_edit_view(request, pk: int):
         "accounts/transactions/form.html",
         {"form": form, "tx": tx, "is_edit": True},
     )
-
-@login_required
-def recurring_edit_view(request, pk: int):
-    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
-    old_next_due = item.next_due
-    form = RecurringItemForm(request.POST or None, instance=item, user=request.user)
-    if request.method == "POST" and form.is_valid():
-        updated = form.save(commit=False)
-        if updated.next_due != old_next_due or updated.due_day is None:
-            updated.due_day = jdatetime.date.fromgregorian(date=updated.next_due).day
-        updated.save()
-        messages.success(request, f"تغییرات «{updated.title}» ذخیره شد.")
-        return redirect("accounts:recurring_list")
-
-    return render(
-        request,
-        "accounts/planning/recurring_form.html",
-        {"form": form, "item": item, "is_edit": True},
-    )
-
-
-@login_required
-@require_POST
-def recurring_confirm_view(request, pk: int):
-    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
-    item.confirmed = True
-    item.save(update_fields=["confirmed"])
-    messages.success(request, f"«{item.title}» تأیید و به تقویم رسمی اضافه شد.")
-    return redirect("accounts:recurring_list")
-
-
-@login_required
-@require_POST
-def recurring_toggle_view(request, pk: int):
-    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
-    item.is_active = not item.is_active
-    item.save(update_fields=["is_active"])
-    state_txt = "فعال" if item.is_active else "غیرفعال"
-    messages.info(request, f"وضعیت «{item.title}» به {state_txt} تغییر کرد.")
-    return redirect("accounts:recurring_list")
-
-
-@login_required
-@require_POST
-def recurring_mark_paid_view(request, pk: int):
-    """ثبت پرداخت/دریافت این دوره به عنوان تراکنش واقعی و انتقال سررسید به ماه جلالی بعدی."""
-    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
-    account = item.account or BankAccount.objects.filter(
-        user=request.user, status=BankAccount.Status.ACTIVE
-    ).first() or BankAccount.objects.filter(user=request.user).first()
-
-    if not account:
-        messages.warning(request, "برای ثبت پرداخت ابتدا باید حداقل یک حساب بانکی یا نقدی بسازید.")
-        return redirect("accounts:account_create")
-
-    with transaction.atomic():
-        Transaction.objects.create(
-            account=account,
-            direction=item.direction,
-            amount=item.amount,
-            occurred_at=timezone.now(),
-            category=item.category,
-            merchant=item.title[:100],
-            description=f"ثبت دورهٔ تکراری: {item.title}",
-            source=DataSource.MANUAL,
-            categorized_by=Transaction.CategorizedBy.USER if item.category else Transaction.CategorizedBy.DEFAULT,
-            confidence=100 if item.category else 60,
-            needs_review=item.category is None,
-            recurring_item=item,
-        )
-        apply_balance_delta(account, item.direction, item.amount, sign=1)
-        item.confirmed = True
-        item.advance_next_due()
-        item.save(update_fields=["next_due", "remaining_count", "is_active", "confirmed"])
-
-    action_word = "دریافت" if item.direction == Direction.IN else "پرداخت"
-    messages.success(
-        request,
-        f"{action_word} «{item.title}» ثبت شد و سررسید بعدی به دورهٔ جلالی بعد منتقل گردید.",
-    )
-    next_url = request.POST.get("next")
-    if next_url and next_url.startswith("/"):
-        return redirect(next_url)
-    return redirect("accounts:recurring_list")
 
 
 @login_required
@@ -1368,15 +1269,6 @@ def transaction_delete_view(request, pk: int):
 
     messages.warning(request, "تراکنش حذف شد و اثر آن به موجودی حساب برگشت.")
     return redirect("accounts:transaction_list")
-@login_required
-@require_POST
-def recurring_scan_view(request):
-    found = detect_recurring_candidates(request.user)
-    if found:
-        messages.success(request, f"{found} الگوی تکراری جدید از تراکنش‌های شما کشف شد؛ لطفاً تأیید یا رد کنید.")
-    else:
-        messages.info(request, "الگوی تکراری جدیدی فراتر از موارد فعلی در تراکنش‌های اخیر پیدا نشد.")
-    return redirect("accounts:recurring_list")
 
 
 @login_required
@@ -1423,52 +1315,6 @@ def transaction_review_list_view(request):
             "pending_txs": pending_txs,
             "out_categories": out_categories,
             "in_categories": in_categories,
-        },
-    )
-
-    @login_required
-    @require_POST
-    def recurring_delete_view(request, pk: int):
-    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
-    title = item.title
-    item.delete()
-    messages.warning(request, f"«{title}» از تقویم تعهدات حذف شد.")
-    return redirect("accounts:recurring_list")
-
-
-# -------------------- بودجه‌بندی ماه جلالی --------------------
-
-
-@login_required
-def budget_list_view(request):
-    today_j = jdatetime.date.fromgregorian(date=timezone.localdate())
-    try:
-        jy = int(request.GET.get("jyear", today_j.year))
-        jm = int(request.GET.get("jmonth", today_j.month))
-        if not (1390 <= jy <= 1500 and 1 <= jm <= 12):
-            raise ValueError
-    except (ValueError, TypeError):
-        jy, jm = today_j.year, today_j.month
-
-    data = get_jalali_month_budgets(request.user, jy, jm)
-    prev_y, prev_m = shift_jalali_month(jy, jm, -1)
-    next_y, next_m = shift_jalali_month(jy, jm, 1)
-
-    years = list(range(today_j.year + 1, today_j.year - 4, -1))
-    months = [(m, name) for m, name in JALALI_MONTH_NAMES.items()]
-
-    return render(
-        request,
-        "accounts/planning/budget_list.html",
-        {
-            "data": data,
-            "prev_y": prev_y,
-            "prev_m": prev_m,
-            "next_y": next_y,
-            "next_m": next_m,
-            "years": years,
-            "months": months,
-            "is_current_month": (jy == today_j.year and jm == today_j.month),
         },
     )
 
@@ -1543,8 +1389,325 @@ def import_center_view(request):
         },
     )
 
-    @login_required
-    def budget_create_view(request):
+
+@login_required
+@require_POST
+def import_sms_view(request):
+    form = SmsImportForm(request.POST, user=request.user)
+    if not form.is_valid():
+        messages.error(request, "لطفاً حساب مقصد و متن حداقل یک پیامک را وارد کنید.")
+        return redirect(f"{redirect('accounts:import_center').url}?tab=sms")
+
+    account = form.cleaned_data["account"]
+    raw_blob = form.cleaned_data["raw_messages"].strip()
+    blocks = [b.strip() for b in re.split(r"\n\s*\n|^-{3,}$", raw_blob, flags=re.MULTILINE) if b.strip()]
+
+    counts = {"processed": 0, "merged": 0, "duplicate": 0, "failed": 0}
+    for block in blocks:
+        _, outcome = ingest_raw_record(account=account, source=DataSource.SMS, raw_text=block)
+        counts[outcome] = counts.get(outcome, 0) + 1
+
+    messages.success(
+        request,
+        f"پردازش {len(blocks)} پیامک تمام شد: "
+        f"{counts['processed']} جدید، {counts['merged']} ادغام‌شده، "
+        f"{counts['duplicate']} تکراری، {counts['failed']} ناموفق.",
+    )
+    return redirect(f"{redirect('accounts:import_center').url}?tab=sms")
+
+
+@login_required
+@require_POST
+def import_bank_api_view(request, account_id: int):
+    account = get_object_or_404(BankAccount, pk=account_id, user=request.user)
+    if account.kind == BankAccount.Kind.CASH:
+        messages.error(request, "حساب پول نقد قابلیت اتصال به API بانک ندارد.")
+        return redirect(f"{redirect('accounts:import_center').url}?tab=api")
+
+    counts = simulate_bank_api_sync(account)
+    messages.success(
+        request,
+        f"همگام‌سازی شبیه‌ساز API برای «{account.title}» انجام شد: "
+        f"{counts['processed']} تراکنش جدید، {counts['merged']} ادغام با منابع قبلی.",
+    )
+    return redirect(f"{redirect('accounts:import_center').url}?tab=api")
+
+
+@login_required
+@require_POST
+def import_csv_view(request):
+    form = CsvImportForm(request.POST, request.FILES, user=request.user)
+    if not form.is_valid():
+        messages.error(request, "لطفاً حساب مقصد و یک فایل CSV معتبر انتخاب کنید.")
+        return redirect(f"{redirect('accounts:import_center').url}?tab=csv")
+
+    account = form.cleaned_data["account"]
+    try:
+        counts = import_statement_csv(account, form.cleaned_data["csv_file"])
+        messages.success(
+            request,
+            f"صورت‌حساب پردازش شد: {counts['processed']} جدید، {counts['merged']} ادغام‌شده، "
+            f"{counts['duplicate']} تکراری، {counts['failed']} خطا.",
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+
+    return redirect(f"{redirect('accounts:import_center').url}?tab=csv")
+
+
+@login_required
+def import_sample_csv_view(request):
+    """دانلود فایل CSV نمونه با تاریخ جلالی برای تست سریع دمو."""
+    content = (
+        "\ufeffتاریخ,شرح,پذیرنده,واریز,برداشت,مانده\n"
+        "1405/09/05 13:20,سفارش ناهار,اسنپ فود,0,12500000,837500000\n"
+        "1405/09/06 18:10,خرید هفتگی خانه,افق کوروش,0,21000000,816500000\n"
+        "1405/09/07 10:00,تسویه پروژه جانبی,شرکت نمونه,45000000,0,861500000\n"
+    )
+    response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="hamzad_sample_statement.csv"'
+    return response
+
+
+@login_required
+@require_POST
+def raw_record_retry_view(request, pk: int):
+    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
+    _, outcome = retry_raw_record(raw)
+    if outcome in ("processed", "merged"):
+        messages.success(request, "رکورد خام با موفقیت پردازش و به تراکنش متصل شد.")
+    else:
+        messages.error(request, f"پردازش مجدد ناموفق بود: {raw.error}")
+    return redirect("accounts:import_center")
+
+
+@login_required
+@require_POST
+def raw_record_ignore_view(request, pk: int):
+    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
+    raw.status = RawRecord.Status.IGNORED
+    raw.save(update_fields=["status"])
+    messages.info(request, "رکورد خام نادیده گرفته شد.")
+    return redirect("accounts:import_center")
+
+
+@login_required
+@require_POST
+def raw_record_delete_view(request, pk: int):
+    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
+    raw.delete()
+    messages.warning(request, "رکورد خام از تاریخچه حذف شد.")
+    return redirect("accounts:import_center")
+
+
+# ==================== ویوهای گام ۵: اقساط و تعهدات، بودجه ماه جلالی و هدف‌ها ====================
+
+
+@login_required
+def recurring_list_view(request):
+    all_items = (
+        RecurringItem.objects.filter(user=request.user)
+        .select_related("account", "category")
+        .order_by("-is_active", "next_due", "title")
+    )
+
+    unconfirmed_items = [i for i in all_items if not i.confirmed]
+    confirmed_items = [i for i in all_items if i.confirmed]
+
+    income_items = [i for i in confirmed_items if i.direction == Direction.IN]
+    expense_items = [i for i in confirmed_items if i.direction == Direction.OUT]
+
+    monthly_in_est = sum(int(i.amount / max(1, i.interval_months)) for i in income_items if i.is_active)
+    monthly_out_est = sum(int(i.amount / max(1, i.interval_months)) for i in expense_items if i.is_active)
+
+    upcoming_timeline = get_upcoming_recurring_items(request.user, days=30)
+
+    return render(
+        request,
+        "accounts/planning/recurring_list.html",
+        {
+            "unconfirmed_items": unconfirmed_items,
+            "income_items": income_items,
+            "expense_items": expense_items,
+            "upcoming_timeline": upcoming_timeline,
+            "monthly_in_est": monthly_in_est,
+            "monthly_out_est": monthly_out_est,
+            "monthly_net_est": monthly_in_est - monthly_out_est,
+        },
+    )
+
+
+@login_required
+def recurring_create_view(request):
+    initial = {}
+    if request.GET.get("direction") in (Direction.IN, Direction.OUT):
+        initial["direction"] = request.GET["direction"]
+
+    form = RecurringItemForm(request.POST or None, user=request.user, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        item = form.save(commit=False)
+        item.user = request.user
+        item.confirmed = True
+        item.detected_automatically = False
+        item.due_day = jdatetime.date.fromgregorian(date=item.next_due).day
+        item.save()
+        messages.success(request, f"«{item.title}» در تقویم تعهدات و درآمدها ثبت شد.")
+        return redirect("accounts:recurring_list")
+
+    return render(
+        request,
+        "accounts/planning/recurring_form.html",
+        {"form": form, "is_edit": False},
+    )
+
+
+@login_required
+def recurring_edit_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    old_next_due = item.next_due
+    form = RecurringItemForm(request.POST or None, instance=item, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        updated = form.save(commit=False)
+        if updated.next_due != old_next_due or updated.due_day is None:
+            updated.due_day = jdatetime.date.fromgregorian(date=updated.next_due).day
+        updated.save()
+        messages.success(request, f"تغییرات «{updated.title}» ذخیره شد.")
+        return redirect("accounts:recurring_list")
+
+    return render(
+        request,
+        "accounts/planning/recurring_form.html",
+        {"form": form, "item": item, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def recurring_confirm_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    item.confirmed = True
+    item.save(update_fields=["confirmed"])
+    messages.success(request, f"«{item.title}» تأیید و به تقویم رسمی اضافه شد.")
+    return redirect("accounts:recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_toggle_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    item.is_active = not item.is_active
+    item.save(update_fields=["is_active"])
+    state_txt = "فعال" if item.is_active else "غیرفعال"
+    messages.info(request, f"وضعیت «{item.title}» به {state_txt} تغییر کرد.")
+    return redirect("accounts:recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_mark_paid_view(request, pk: int):
+    """ثبت پرداخت/دریافت این دوره به عنوان تراکنش واقعی و انتقال سررسید به ماه جلالی بعدی."""
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    account = (
+        item.account
+        or BankAccount.objects.filter(user=request.user, status=BankAccount.Status.ACTIVE).first()
+        or BankAccount.objects.filter(user=request.user).first()
+    )
+
+    if not account:
+        messages.warning(request, "برای ثبت پرداخت ابتدا باید حداقل یک حساب بانکی یا نقدی بسازید.")
+        return redirect("accounts:account_create")
+
+    with transaction.atomic():
+        Transaction.objects.create(
+            account=account,
+            direction=item.direction,
+            amount=item.amount,
+            occurred_at=timezone.now(),
+            category=item.category,
+            merchant=item.title[:100],
+            description=f"ثبت دورهٔ تکراری: {item.title}",
+            source=DataSource.MANUAL,
+            categorized_by=Transaction.CategorizedBy.USER if item.category else Transaction.CategorizedBy.DEFAULT,
+            confidence=100 if item.category else 60,
+            needs_review=item.category is None,
+            recurring_item=item,
+        )
+        apply_balance_delta(account, item.direction, item.amount, sign=1)
+        item.confirmed = True
+        item.advance_next_due()
+        item.save(update_fields=["next_due", "remaining_count", "is_active", "confirmed"])
+
+    action_word = "دریافت" if item.direction == Direction.IN else "پرداخت"
+    messages.success(
+        request,
+        f"{action_word} «{item.title}» ثبت شد و سررسید بعدی به دورهٔ جلالی بعد منتقل گردید.",
+    )
+    next_url = _safe_next_url(request)
+    if next_url:
+        return redirect(next_url)
+    return redirect("accounts:recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_scan_view(request):
+    found = detect_recurring_candidates(request.user)
+    if found:
+        messages.success(request, f"{found} الگوی تکراری جدید از تراکنش‌های شما کشف شد؛ لطفاً تأیید یا رد کنید.")
+    else:
+        messages.info(request, "الگوی تکراری جدیدی فراتر از موارد فعلی در تراکنش‌های اخیر پیدا نشد.")
+    return redirect("accounts:recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_delete_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    title = item.title
+    item.delete()
+    messages.warning(request, f"«{title}» از تقویم تعهدات حذف شد.")
+    return redirect("accounts:recurring_list")
+
+
+# -------------------- بودجه‌بندی ماه جلالی --------------------
+
+
+@login_required
+def budget_list_view(request):
+    today_j = jdatetime.date.fromgregorian(date=timezone.localdate())
+    try:
+        jy = int(request.GET.get("jyear", today_j.year))
+        jm = int(request.GET.get("jmonth", today_j.month))
+        if not (1390 <= jy <= 1500 and 1 <= jm <= 12):
+            raise ValueError
+    except (ValueError, TypeError):
+        jy, jm = today_j.year, today_j.month
+
+    data = get_jalali_month_budgets(request.user, jy, jm)
+    prev_y, prev_m = shift_jalali_month(jy, jm, -1)
+    next_y, next_m = shift_jalali_month(jy, jm, 1)
+
+    years = list(range(today_j.year + 1, today_j.year - 4, -1))
+    months = [(m, name) for m, name in JALALI_MONTH_NAMES.items()]
+
+    return render(
+        request,
+        "accounts/planning/budget_list.html",
+        {
+            "data": data,
+            "prev_y": prev_y,
+            "prev_m": prev_m,
+            "next_y": next_y,
+            "next_m": next_m,
+            "years": years,
+            "months": months,
+            "is_current_month": (jy == today_j.year and jm == today_j.month),
+        },
+    )
+
+
+@login_required
+def budget_create_view(request):
     initial = {}
     cat_param = request.GET.get("category")
     if cat_param and cat_param.isdigit():
@@ -1636,47 +1799,6 @@ def goal_list_view(request):
 
 
 @login_required
-@require_POST
-def import_sms_view(request):
-    form = SmsImportForm(request.POST, user=request.user)
-    if not form.is_valid():
-        messages.error(request, "لطفاً حساب مقصد و متن حداقل یک پیامک را وارد کنید.")
-        return redirect(f"{redirect('accounts:import_center').url}?tab=sms")
-
-    account = form.cleaned_data["account"]
-    raw_blob = form.cleaned_data["raw_messages"].strip()
-    blocks = [b.strip() for b in re.split(r"\n\s*\n|^-{3,}$", raw_blob, flags=re.MULTILINE) if b.strip()]
-
-    counts = {"processed": 0, "merged": 0, "duplicate": 0, "failed": 0}
-    for block in blocks:
-        _, outcome = ingest_raw_record(account=account, source=DataSource.SMS, raw_text=block)
-        counts[outcome] = counts.get(outcome, 0) + 1
-
-    messages.success(
-        request,
-        f"پردازش {len(blocks)} پیامک تمام شد: "
-        f"{counts['processed']} جدید، {counts['merged']} ادغام‌شده، "
-        f"{counts['duplicate']} تکراری، {counts['failed']} ناموفق.",
-    )
-    return redirect(f"{redirect('accounts:import_center').url}?tab=sms")
-
-
-@login_required
-@require_POST
-def import_bank_api_view(request, account_id: int):
-    account = get_object_or_404(BankAccount, pk=account_id, user=request.user)
-    if account.kind == BankAccount.Kind.CASH:
-        messages.error(request, "حساب پول نقد قابلیت اتصال به API بانک ندارد.")
-        return redirect(f"{redirect('accounts:import_center').url}?tab=api")
-
-    counts = simulate_bank_api_sync(account)
-    messages.success(
-        request,
-        f"همگام‌سازی شبیه‌ساز API برای «{account.title}» انجام شد: "
-        f"{counts['processed']} تراکنش جدید، {counts['merged']} ادغام با منابع قبلی.",
-    )
-    return redirect(f"{redirect('accounts:import_center').url}?tab=api")
-@login_required
 def goal_create_view(request):
     next_priority = Goal.objects.filter(user=request.user).count() + 1
     initial = {"priority": next_priority}
@@ -1716,42 +1838,6 @@ def goal_edit_view(request, pk: int):
 
 @login_required
 @require_POST
-def import_csv_view(request):
-    form = CsvImportForm(request.POST, request.FILES, user=request.user)
-    if not form.is_valid():
-        messages.error(request, "لطفاً حساب مقصد و یک فایل CSV معتبر انتخاب کنید.")
-        return redirect(f"{redirect('accounts:import_center').url}?tab=csv")
-
-    account = form.cleaned_data["account"]
-    try:
-        counts = import_statement_csv(account, form.cleaned_data["csv_file"])
-        messages.success(
-            request,
-            f"صورت‌حساب پردازش شد: {counts['processed']} جدید، {counts['merged']} ادغام‌شده، "
-            f"{counts['duplicate']} تکراری، {counts['failed']} خطا.",
-        )
-    except ValueError as exc:
-        messages.error(request, str(exc))
-
-    return redirect(f"{redirect('accounts:import_center').url}?tab=csv")
-
-
-@login_required
-def import_sample_csv_view(request):
-    """دانلود فایل CSV نمونه با تاریخ جلالی برای تست سریع دمو."""
-    content = (
-        "\ufeffتاریخ,شرح,پذیرنده,واریز,برداشت,مانده\n"
-        "1405/09/05 13:20,سفارش ناهار,اسنپ فود,0,12500000,837500000\n"
-        "1405/09/06 18:10,خرید هفتگی خانه,افق کوروش,0,21000000,816500000\n"
-        "1405/09/07 10:00,تسویه پروژه جانبی,شرکت نمونه,45000000,0,861500000\n"
-    )
-    response = HttpResponse(content, content_type="text/csv; charset=utf-8")
-    response["Content-Disposition"] = 'attachment; filename="hamzad_sample_statement.csv"'
-    return response
-
-
-@login_required
-@require_POST
 def goal_contribute_view(request, pk: int):
     goal = get_object_or_404(Goal, pk=pk, user=request.user)
     form = GoalContributeForm(request.POST)
@@ -1780,17 +1866,6 @@ def goal_contribute_view(request, pk: int):
 
 @login_required
 @require_POST
-def raw_record_retry_view(request, pk: int):
-    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
-    _, outcome = retry_raw_record(raw)
-    if outcome in ("processed", "merged"):
-        messages.success(request, "رکورد خام با موفقیت پردازش و به تراکنش متصل شد.")
-    else:
-        messages.error(request, f"پردازش مجدد ناموفق بود: {raw.error}")
-    return redirect("accounts:import_center")
-
-@login_required
-@require_POST
 def goal_reorder_view(request, pk: int):
     direction = request.POST.get("move")
     goals = list(Goal.objects.filter(user=request.user).order_by("priority", "id"))
@@ -1813,16 +1888,6 @@ def goal_reorder_view(request, pk: int):
 
 @login_required
 @require_POST
-def raw_record_ignore_view(request, pk: int):
-    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
-    raw.status = RawRecord.Status.IGNORED
-    raw.save(update_fields=["status"])
-    messages.info(request, "رکورد خام نادیده گرفته شد.")
-    return redirect("accounts:import_center")
-
-
-@login_required
-@require_POST
 def goal_status_view(request, pk: int):
     goal = get_object_or_404(Goal, pk=pk, user=request.user)
     new_status = request.POST.get("status")
@@ -1836,48 +1901,15 @@ def goal_status_view(request, pk: int):
 
 @login_required
 @require_POST
-def raw_record_delete_view(request, pk: int):
-    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
-    raw.delete()
-    messages.warning(request, "رکورد خام از تاریخچه حذف شد.")
-    return redirect("accounts:import_center")
-@login_required
-@require_POST
 def goal_delete_view(request, pk: int):
     goal = get_object_or_404(Goal, pk=pk, user=request.user)
     title = goal.title
     goal.delete()
     messages.warning(request, f"هدف «{title}» حذف شد.")
     return redirect("accounts:goal_list")
+
+
 # ==================== ویوهای گام ۷: جهان‌های موازی، آینهٔ تورم و آزمون ضربهٔ زندگی ====================
-
-
-SCENARIO_PALETTE = [
-    "#0d6efd",  # آبی
-    "#198754",  # سبز
-    "#fd7e14",  # نارنجی
-    "#6f42c1",  # بنفش
-    "#dc3545",  # قرمز
-    "#20c997",  # فیروزه‌ای
-]
-
-
-def _rial_to_toman_int(val: int) -> int:
-    return int(round((val or 0) / 10))
-
-
-def _get_latest_horizon(scenario: Scenario) -> int:
-    latest = scenario.results.first()
-    if latest and latest.horizon_months in (12, 24, 36):
-        return latest.horizon_months
-    return 12
-
-
-def _ensure_scenario_result(scenario: Scenario) -> SimulationResult:
-    res = scenario.results.first()
-    if not res:
-        res = run_scenario_simulation(scenario, horizon_months=12, runs=500, save=True)
-    return res
 
 
 def _build_spending_sliders(user, current_changes: dict | None = None) -> list[dict]:
@@ -1931,7 +1963,9 @@ def _products_meta_for_js() -> dict:
     }
     meta = {}
     for p in FinancialProduct.objects.filter(is_active=True):
-        default_amount_rial = p.monthly_premium if p.kind == FinancialProduct.Kind.INSURANCE else (p.min_amount or 500_000_000)
+        default_amount_rial = (
+            p.monthly_premium if p.kind == FinancialProduct.Kind.INSURANCE else (p.min_amount or 500_000_000)
+        )
         meta[str(p.pk)] = {
             "id": p.pk,
             "name": p.name,
@@ -2015,3 +2049,1350 @@ def scenario_compare_view(request):
         "labels": chart_labels,
         "series": chart_series,
     }
+
+    return render(
+        request,
+        "accounts/scenarios/compare.html",
+        {
+            "rows": rows,
+            "chart_payload": chart_payload,
+        },
+    )
+
+
+@login_required
+def scenario_create_view(request):
+    sliders = _build_spending_sliders(request.user)
+    form = ScenarioForm(request.POST or None, user=request.user)
+
+    if request.method == "POST" and form.is_valid():
+        scenario = form.save(commit=False)
+        scenario.user = request.user
+        scenario.is_baseline = False
+        scenario.spending_changes = _extract_spending_changes(request)
+        scenario.save()
+
+        run_scenario_simulation(scenario, horizon_months=12, runs=500, save=True)
+        messages.success(request, f"جهان موازی «{scenario.title}» ساخته و شبیه‌سازی شد.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    return render(
+        request,
+        "accounts/scenarios/form.html",
+        {
+            "form": form,
+            "sliders": sliders,
+            "is_edit": False,
+        },
+    )
+
+
+@login_required
+def scenario_edit_view(request, pk: int):
+    scenario = get_object_or_404(Scenario, pk=pk, user=request.user)
+    sliders = _build_spending_sliders(request.user, current_changes=scenario.spending_changes)
+    form = ScenarioForm(request.POST or None, instance=scenario, user=request.user)
+
+    if request.method == "POST" and form.is_valid():
+        updated = form.save(commit=False)
+        updated.spending_changes = _extract_spending_changes(request)
+        updated.save()
+
+        horizon = _get_latest_horizon(updated)
+        run_scenario_simulation(updated, horizon_months=horizon, runs=500, save=True)
+        messages.success(request, f"تغییرات «{updated.title}» ذخیره و شبیه‌سازی مجدد اجرا شد.")
+        return redirect("accounts:scenario_detail", pk=updated.pk)
+
+    return render(
+        request,
+        "accounts/scenarios/form.html",
+        {
+            "form": form,
+            "scenario": scenario,
+            "sliders": sliders,
+            "is_edit": True,
+        },
+    )
+
+
+@login_required
+def scenario_detail_view(request, pk: int):
+    """کارگاه کامل یک جهان موازی: نمودار مونت‌کارلو، اقدام‌های ترکیبی، ضربهٔ زندگی و پیشنهاد بیمه."""
+    scenario = get_object_or_404(
+        Scenario.objects.select_related("goal").prefetch_related("actions__product", "events"),
+        pk=pk,
+        user=request.user,
+    )
+    result = _ensure_scenario_result(scenario)
+
+    monthly = result.monthly or []
+    detail_chart = {
+        "labels": [m["month"] for m in monthly],
+        "p10": [_rial_to_toman_int(m["p10"]) for m in monthly],
+        "p50": [_rial_to_toman_int(m["p50"]) for m in monthly],
+        "p90": [_rial_to_toman_int(m["p90"]) for m in monthly],
+        "real_p50": [_rial_to_toman_int(m["real_p50"]) for m in monthly],
+    }
+
+    actions_list = []
+    covered_kinds = set()
+    for act in scenario.actions.select_related("product").all():
+        est_installment = 0
+        if act.action_type == ScenarioAction.ActionType.LOAN:
+            rate = act.product.annual_rate if act.product else Decimal("23.00")
+            m = act.months or (act.product.max_months if act.product and act.product.max_months else 24)
+            est_installment = calculate_loan_installment(act.amount, rate, m)
+        if act.action_type == ScenarioAction.ActionType.INSURANCE and act.product:
+            for k in (act.product.covered_events or []):
+                covered_kinds.add(k)
+        actions_list.append(
+            {
+                "action": act,
+                "est_installment": est_installment,
+            }
+        )
+
+    events_list = []
+    uncovered_kinds = {}
+    for ev in scenario.events.order_by("date"):
+        is_covered = ev.kind in covered_kinds
+        events_list.append({"event": ev, "is_covered": is_covered})
+        if not is_covered:
+            uncovered_kinds[ev.kind] = ev.get_kind_display()
+
+    insurance_suggestions = []
+    if uncovered_kinds:
+        existing_ins_prod_ids = set(
+            scenario.actions.filter(action_type=ScenarioAction.ActionType.INSURANCE)
+            .exclude(product__isnull=True)
+            .values_list("product_id", flat=True)
+        )
+        ins_products = FinancialProduct.objects.filter(
+            kind=FinancialProduct.Kind.INSURANCE, is_active=True
+        ).exclude(pk__in=existing_ins_prod_ids)
+
+        for prod in ins_products:
+            matched_labels = [
+                label for k, label in uncovered_kinds.items() if k in (prod.covered_events or [])
+            ]
+            if matched_labels:
+                insurance_suggestions.append(
+                    {
+                        "product": prod,
+                        "matched_events_text": " و ".join(matched_labels),
+                    }
+                )
+
+    spending_change_rows = []
+    if scenario.spending_changes:
+        cats_by_slug = {
+            c.slug: c for c in Category.objects.filter(slug__in=scenario.spending_changes.keys())
+        }
+        for slug, pct in scenario.spending_changes.items():
+            if pct:
+                cat = cats_by_slug.get(slug)
+                spending_change_rows.append(
+                    {
+                        "slug": slug,
+                        "name": cat.name if cat else slug,
+                        "icon": cat.icon if cat and cat.icon else "bi-tag",
+                        "pct": int(pct),
+                    }
+                )
+
+    cb = result.calm_breakdown or {}
+    own_pct = round(result.own_data_weight * 100)
+    end_p50 = monthly[-1]["p50"] if monthly else 0
+
+    return render(
+        request,
+        "accounts/scenarios/detail.html",
+        {
+            "scenario": scenario,
+            "result": result,
+            "detail_chart": detail_chart,
+            "actions_list": actions_list,
+            "events_list": events_list,
+            "insurance_suggestions": insurance_suggestions,
+            "spending_change_rows": spending_change_rows,
+            "shortfall_pct": round((result.shortfall_probability or 0) * 100, 1),
+            "own_pct": own_pct,
+            "peer_pct": 100 - own_pct,
+            "end_p50": end_p50,
+            "calm_no_shortfall": cb.get("no_shortfall", 0),
+            "calm_emergency": cb.get("emergency_buffer", 0),
+            "calm_debt": cb.get("debt_pressure", 0),
+            "debt_ratio_pct": cb.get("debt_ratio_pct", 0),
+            "insurance_saves": (result.assumptions or {}).get("insurance_saves", []),
+        },
+    )
+
+
+@login_required
+@require_POST
+def scenario_select_view(request, pk: int):
+    scenario = get_object_or_404(Scenario, pk=pk, user=request.user)
+    with transaction.atomic():
+        Scenario.objects.filter(user=request.user, is_selected=True).update(is_selected=False)
+        scenario.is_selected = True
+        scenario.save(update_fields=["is_selected"])
+    messages.success(request, f"مسیر «{scenario.title}» به عنوان مسیر منتخب شما ثبت شد.")
+    next_url = _safe_next_url(request)
+    if next_url:
+        return redirect(next_url)
+    return redirect("accounts:scenario_compare")
+
+
+@login_required
+@require_POST
+def scenario_clone_view(request, pk: int):
+    src = get_object_or_404(Scenario, pk=pk, user=request.user)
+    with transaction.atomic():
+        cloned = Scenario.objects.create(
+            user=request.user,
+            goal=src.goal,
+            title=f"کپی از {src.title}"[:80],
+            is_baseline=False,
+            spending_changes=dict(src.spending_changes or {}),
+            annual_inflation_rate=src.annual_inflation_rate,
+            is_selected=False,
+        )
+        for act in src.actions.all():
+            ScenarioAction.objects.create(
+                scenario=cloned,
+                action_type=act.action_type,
+                product=act.product,
+                title=act.title,
+                amount=act.amount,
+                months=act.months,
+                start_after_months=act.start_after_months,
+            )
+        for ev in src.events.all():
+            LifeEvent.objects.create(
+                scenario=cloned,
+                kind=ev.kind,
+                date=ev.date,
+                one_time_amount=ev.one_time_amount,
+                monthly_amount=ev.monthly_amount,
+                duration_months=ev.duration_months,
+            )
+
+    run_scenario_simulation(cloned, horizon_months=_get_latest_horizon(src), runs=500, save=True)
+    messages.success(request, f"مسیر «{cloned.title}» با تمام اقدام‌ها و ضربه‌ها کپی و شبیه‌سازی شد.")
+    return redirect("accounts:scenario_detail", pk=cloned.pk)
+
+
+@login_required
+@require_POST
+def scenario_delete_view(request, pk: int):
+    scenario = get_object_or_404(Scenario, pk=pk, user=request.user)
+    if scenario.is_baseline:
+        messages.error(request, "مسیر پایه (ادامهٔ وضع فعلی) قابل حذف نیست.")
+        return redirect("accounts:scenario_compare")
+
+    was_selected = scenario.is_selected
+    title = scenario.title
+    scenario.delete()
+
+    if was_selected:
+        baseline = Scenario.objects.filter(user=request.user, is_baseline=True).first()
+        if baseline:
+            baseline.is_selected = True
+            baseline.save(update_fields=["is_selected"])
+
+    messages.warning(request, f"جهان موازی «{title}» حذف شد.")
+    return redirect("accounts:scenario_compare")
+
+
+@login_required
+@require_POST
+def scenario_rerun_view(request, pk: int):
+    scenario = get_object_or_404(Scenario, pk=pk, user=request.user)
+    try:
+        horizon = int(request.POST.get("horizon_months", 12))
+    except (ValueError, TypeError):
+        horizon = 12
+    if horizon not in (12, 24, 36):
+        horizon = 12
+
+    run_scenario_simulation(scenario, horizon_months=horizon, runs=500, save=True)
+    messages.success(request, f"شبیه‌سازی مونت‌کارلو روی افق {horizon} ماهه مجدداً اجرا شد.")
+    return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+
+@login_required
+@require_POST
+def scenario_apply_budgets_view(request, pk: int):
+    """تبدیل درصد اصلاح خرج‌های سناریو به سقف بودجهٔ واقعی در مدل Budget."""
+    scenario = get_object_or_404(Scenario, pk=pk, user=request.user)
+    changes = scenario.spending_changes or {}
+    if not changes:
+        messages.info(request, "در این مسیر هیچ تغییر خرجی روی دسته‌های غیرضروری ثبت نشده است.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    cat_stats, _, _ = estimate_category_distributions(request.user)
+    updated_count = 0
+
+    with transaction.atomic():
+        for slug, pct in changes.items():
+            if not pct:
+                continue
+            cat = Category.objects.filter(slug=slug, direction=Direction.OUT).first()
+            if not cat:
+                continue
+
+            existing_budget = Budget.objects.filter(user=request.user, category=cat).first()
+            base_amount = int((cat_stats.get(slug) or {}).get("mean", 0))
+            if base_amount <= 0 and existing_budget:
+                base_amount = existing_budget.monthly_limit
+            if base_amount <= 0:
+                continue
+
+            new_limit = max(1_000_000, int(round(base_amount * (1 + float(pct) / 100.0))))
+            Budget.objects.update_or_create(
+                user=request.user,
+                category=cat,
+                defaults={"monthly_limit": new_limit},
+            )
+            updated_count += 1
+
+    if updated_count:
+        messages.success(
+            request,
+            f"اصلاح خرج این مسیر روی {updated_count} بودجهٔ ماهانهٔ شما اعمال شد.",
+        )
+        return redirect("accounts:budget_list")
+
+    messages.warning(request, "داده‌ای برای محاسبهٔ سقف جدید بودجه‌ها یافت نشد.")
+    return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+
+# -------------------- مدیریت اقدام‌های ترکیبی (ScenarioAction) --------------------
+
+
+@login_required
+def scenario_action_create_view(request, scenario_pk: int):
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    form = ScenarioActionForm(request.POST or None)
+
+    if request.method == "POST" and form.is_valid():
+        action = form.save(commit=False)
+        action.scenario = scenario
+        action.save()
+
+        run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+        messages.success(request, f"اقدام «{action}» اضافه شد و مسیر مجدداً شبیه‌سازی گردید.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    return render(
+        request,
+        "accounts/scenarios/action_form.html",
+        {
+            "scenario": scenario,
+            "form": form,
+            "is_edit": False,
+            "products_meta": _products_meta_for_js(),
+        },
+    )
+
+
+@login_required
+def scenario_action_edit_view(request, scenario_pk: int, pk: int):
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    action = get_object_or_404(ScenarioAction, pk=pk, scenario=scenario)
+    form = ScenarioActionForm(request.POST or None, instance=action)
+
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+        messages.success(request, "تغییرات اقدام ذخیره و شبیه‌سازی مجدد اجرا شد.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    return render(
+        request,
+        "accounts/scenarios/action_form.html",
+        {
+            "scenario": scenario,
+            "action": action,
+            "form": form,
+            "is_edit": True,
+            "products_meta": _products_meta_for_js(),
+        },
+    )
+
+
+@login_required
+@require_POST
+def scenario_action_delete_view(request, scenario_pk: int, pk: int):
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    action = get_object_or_404(ScenarioAction, pk=pk, scenario=scenario)
+    label = str(action)
+    action.delete()
+
+    run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+    messages.warning(request, f"اقدام «{label}» حذف شد و شبیه‌سازی به‌روزرسانی گردید.")
+    return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+
+# -------------------- مدیریت آزمون ضربهٔ زندگی (LifeEvent) --------------------
+
+
+@login_required
+def scenario_event_create_view(request, scenario_pk: int):
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    profile_obj, _ = FinancialProfile.objects.get_or_create(user=request.user)
+    monthly_income_toman = _rial_to_toman_int(profile_obj.monthly_income or 300_000_000)
+
+    initial = {"date": add_jalali_months(timezone.localdate(), 1)}
+    form = LifeEventForm(request.POST or None, initial=initial)
+
+    if request.method == "POST" and form.is_valid():
+        ev = form.save(commit=False)
+        ev.scenario = scenario
+        ev.save()
+
+        run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+        messages.success(request, f"ضربهٔ زندگی «{ev.get_kind_display()}» ثبت و شبیه‌سازی مجدد اجرا شد.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    return render(
+        request,
+        "accounts/scenarios/event_form.html",
+        {
+            "scenario": scenario,
+            "form": form,
+            "is_edit": False,
+            "monthly_income_toman": monthly_income_toman,
+        },
+    )
+
+
+@login_required
+@require_POST
+def scenario_event_preset_view(request, scenario_pk: int):
+    """افزودن یک‌کلیک ۴ ضربهٔ زندگی پیش‌فرض متناسب با درآمد کاربر و اجرای شبیه‌سازی مجدد."""
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    profile_obj, _ = FinancialProfile.objects.get_or_create(user=request.user)
+    income = profile_obj.monthly_income or 300_000_000
+    today = timezone.localdate()
+
+    preset = (request.POST.get("preset") or "").strip()
+    presets = {
+        "job_loss_3m": {
+            "kind": LifeEventKind.JOB_LOSS,
+            "date": add_jalali_months(today, 1),
+            "one_time_amount": 0,
+            "monthly_amount": -income,
+            "duration_months": 3,
+            "label": "۳ ماه بیکاری",
+        },
+        "accident": {
+            "kind": LifeEventKind.ACCIDENT,
+            "date": add_jalali_months(today, 2),
+            "one_time_amount": -max(income * 2, 500_000_000),
+            "monthly_amount": 0,
+            "duration_months": None,
+            "label": "حادثه / هزینه درمان ناگهانی",
+        },
+        "marriage": {
+            "kind": LifeEventKind.MARRIAGE,
+            "date": add_jalali_months(today, 3),
+            "one_time_amount": -max(income * 5, 1_500_000_000),
+            "monthly_amount": 0,
+            "duration_months": None,
+            "label": "هزینهٔ ازدواج",
+        },
+        "child": {
+            "kind": LifeEventKind.CHILD,
+            "date": add_jalali_months(today, 3),
+            "one_time_amount": -max(income * 2, 600_000_000),
+            "monthly_amount": -max(int(income * 0.25), 80_000_000),
+            "duration_months": 12,
+            "label": "تولد فرزند",
+        },
+    }
+
+    cfg = presets.get(preset)
+    if not cfg:
+        messages.error(request, "الگوی ضربهٔ زندگی نامعتبر است.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    before_res = scenario.results.first()
+    before_calm = before_res.calm_score if before_res else None
+
+    LifeEvent.objects.create(
+        scenario=scenario,
+        kind=cfg["kind"],
+        date=cfg["date"],
+        one_time_amount=cfg["one_time_amount"],
+        monthly_amount=cfg["monthly_amount"],
+        duration_months=cfg["duration_months"],
+    )
+    after_res = run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+
+    if before_calm is not None:
+        messages.warning(
+            request,
+            f"آزمون «{cfg['label']}» اعمال شد؛ امتیاز آرامش از {before_calm} به {after_res.calm_score} تغییر کرد.",
+        )
+    else:
+        messages.warning(request, f"آزمون «{cfg['label']}» اعمال و شبیه‌سازی اجرا شد.")
+
+    return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+
+@login_required
+def scenario_event_edit_view(request, scenario_pk: int, pk: int):
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    ev = get_object_or_404(LifeEvent, pk=pk, scenario=scenario)
+    profile_obj, _ = FinancialProfile.objects.get_or_create(user=request.user)
+    monthly_income_toman = _rial_to_toman_int(profile_obj.monthly_income or 300_000_000)
+
+    form = LifeEventForm(request.POST or None, instance=ev)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+        messages.success(request, "تغییرات ضربهٔ زندگی ذخیره و شبیه‌سازی مجدد اجرا شد.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    return render(
+        request,
+        "accounts/scenarios/event_form.html",
+        {
+            "scenario": scenario,
+            "event": ev,
+            "form": form,
+            "is_edit": True,
+            "monthly_income_toman": monthly_income_toman,
+        },
+    )
+
+
+@login_required
+@require_POST
+def scenario_event_delete_view(request, scenario_pk: int, pk: int):
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    ev = get_object_or_404(LifeEvent, pk=pk, scenario=scenario)
+    label = ev.get_kind_display()
+    ev.delete()
+
+    run_scenario_simulation(scenario, horizon_months=_get_latest_horizon(scenario), runs=500, save=True)
+    messages.info(request, f"ضربهٔ «{label}» حذف شد و شبیه‌سازی مجدد اجرا گردید.")
+    return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+
+@login_required
+@require_POST
+def scenario_add_insurance_view(request, scenario_pk: int, product_pk: int):
+    """افزودن یک‌کلیک محصول بیمهٔ پوششی به سناریو و تست مجدد اثر آن روی امتیاز آرامش."""
+    scenario = get_object_or_404(Scenario, pk=scenario_pk, user=request.user)
+    prod = get_object_or_404(
+        FinancialProduct, pk=product_pk, kind=FinancialProduct.Kind.INSURANCE, is_active=True
+    )
+
+    if scenario.actions.filter(action_type=ScenarioAction.ActionType.INSURANCE, product=prod).exists():
+        messages.info(request, f"بیمهٔ «{prod.name}» از قبل در این مسیر فعال است.")
+        return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+    before_res = scenario.results.first()
+    before_calm = before_res.calm_score if before_res else None
+    horizon = _get_latest_horizon(scenario)
+
+    ScenarioAction.objects.create(
+        scenario=scenario,
+        action_type=ScenarioAction.ActionType.INSURANCE,
+        product=prod,
+        title=prod.name[:80],
+        amount=prod.monthly_premium or 5_000_000,
+        months=horizon,
+        start_after_months=0,
+    )
+    after_res = run_scenario_simulation(scenario, horizon_months=horizon, runs=500, save=True)
+
+    if before_calm is not None:
+        messages.success(
+            request,
+            f"«{prod.name}» اضافه و تست مجدد اجرا شد؛ امتیاز آرامش از {before_calm} به {after_res.calm_score} رسید.",
+        )
+    else:
+        messages.success(request, f"«{prod.name}» به مسیر اضافه و شبیه‌سازی مجدد اجرا شد.")
+
+    return redirect("accounts:scenario_detail", pk=scenario.pk)
+
+
+# ==================== ویوهای گام ۸: پیشنهادهای هوشمند، کاتالوگ محصولات و خرید پیش از خرید ====================
+
+
+@login_required
+def recommendation_list_view(request):
+    """پیشنهادهای شخصی‌سازی‌شدهٔ همزاد با قابلیت «نه» گفتن مستدل و تبدیل به جهان موازی."""
+    if not Recommendation.objects.filter(user=request.user).exists():
+        generate_recommendations(request.user)
+
+    kind_filter = request.GET.get("kind", "")
+    verdict_filter = request.GET.get("verdict", "")
+    status_filter = request.GET.get("status", "active")
+
+    base_qs = (
+        Recommendation.objects.filter(user=request.user)
+        .select_related("product", "goal", "scenario")
+        .order_by("-score", "-created_at")
+    )
+
+    if status_filter == "active":
+        qs = base_qs.exclude(status=Recommendation.Status.DISMISSED)
+    elif status_filter in {k for k, _ in Recommendation.Status.choices}:
+        qs = base_qs.filter(status=status_filter)
+    else:
+        qs = base_qs
+
+    if kind_filter in {k for k, _ in FinancialProduct.Kind.choices}:
+        qs = qs.filter(product__kind=kind_filter)
+    if verdict_filter in {k for k, _ in Recommendation.Verdict.choices}:
+        qs = qs.filter(verdict=verdict_filter)
+
+    active_all = base_qs.exclude(status=Recommendation.Status.DISMISSED)
+    counts = {
+        "recommended": active_all.filter(verdict=Recommendation.Verdict.RECOMMENDED).count(),
+        "caution": active_all.filter(verdict=Recommendation.Verdict.CAUTION).count(),
+        "not_recommended": active_all.filter(verdict=Recommendation.Verdict.NOT_RECOMMENDED).count(),
+        "total": active_all.count(),
+    }
+    goals = Goal.objects.filter(user=request.user, status=Goal.Status.ACTIVE).order_by("priority")
+
+    return render(
+        request,
+        "accounts/recommendations/list.html",
+        {
+            "recommendations": qs,
+            "counts": counts,
+            "goals": goals,
+            "kind_choices": FinancialProduct.Kind.choices,
+            "verdict_choices": Recommendation.Verdict.choices,
+            "kind_filter": kind_filter,
+            "verdict_filter": verdict_filter,
+            "status_filter": status_filter,
+        },
+    )
+
+
+@login_required
+@require_POST
+def recommendation_refresh_view(request):
+    goal_id = request.POST.get("goal_id")
+    goal = None
+    if goal_id and str(goal_id).isdigit():
+        goal = Goal.objects.filter(pk=int(goal_id), user=request.user).first()
+
+    recs = generate_recommendations(request.user, goal=goal)
+    messages.success(
+        request,
+        f"تحلیل هوشمند همزاد کامل شد و {len(recs)} محصول مالی بر اساس جریان نقدی فعلی شما ارزیابی گردید.",
+    )
+    return redirect("accounts:recommendation_list")
+
+
+@login_required
+@require_POST
+def recommendation_to_scenario_view(request, pk: int):
+    """ساخت یک جهان موازی جدید با این محصول، اجرای شبیه‌سازی مونت‌کارلو و انتقال به مقایسه."""
+    rec = get_object_or_404(
+        Recommendation.objects.select_related("product", "goal"),
+        pk=pk,
+        user=request.user,
+    )
+    prod = rec.product
+
+    kind_to_action = {
+        FinancialProduct.Kind.LOAN: ScenarioAction.ActionType.LOAN,
+        FinancialProduct.Kind.DEPOSIT: ScenarioAction.ActionType.DEPOSIT,
+        FinancialProduct.Kind.INSURANCE: ScenarioAction.ActionType.INSURANCE,
+        FinancialProduct.Kind.FUND: ScenarioAction.ActionType.INVEST,
+        FinancialProduct.Kind.CARD: ScenarioAction.ActionType.LUMP_SUM,
+    }
+    action_type = kind_to_action.get(prod.kind, ScenarioAction.ActionType.LUMP_SUM)
+
+    if prod.kind == FinancialProduct.Kind.INSURANCE:
+        amount = prod.monthly_premium or 5_000_000
+    elif prod.kind == FinancialProduct.Kind.LOAN:
+        needed = (
+            max(0, rec.goal.target_amount - rec.goal.saved_amount)
+            if rec.goal
+            else 1_500_000_000
+        )
+        amount = max(prod.min_amount or 500_000_000, needed or 1_000_000_000)
+        if prod.max_amount:
+            amount = min(amount, prod.max_amount)
+    else:
+        idle_cash = (
+            BankAccount.objects.filter(
+                user=request.user, status=BankAccount.Status.ACTIVE, include_in_idle_cash=True
+            ).aggregate(s=Sum("balance"))["s"]
+            or 0
+        )
+        amount = max(prod.min_amount or 200_000_000, int(idle_cash * 0.4))
+        if prod.max_amount:
+            amount = min(amount, prod.max_amount)
+
+    months = prod.max_months or prod.min_months or 12
+    waiting = prod.waiting_months or 0
+
+    with transaction.atomic():
+        scenario = Scenario.objects.create(
+            user=request.user,
+            goal=rec.goal,
+            title=f"مسیر {prod.name}"[:80],
+            is_baseline=False,
+            annual_inflation_rate=Decimal("35.00"),
+        )
+
+        if (
+            prod.kind == FinancialProduct.Kind.LOAN
+            and waiting > 0
+            and prod.deposit_multiplier
+            and float(prod.deposit_multiplier) > 0
+        ):
+            deposit_amt = max(10_000_000, int(round(amount / float(prod.deposit_multiplier))))
+            ScenarioAction.objects.create(
+                scenario=scenario,
+                action_type=ScenarioAction.ActionType.DEPOSIT,
+                product=prod,
+                title=f"سپرده‌گذاری اولیه برای {prod.name}"[:80],
+                amount=deposit_amt,
+                months=waiting,
+                start_after_months=0,
+            )
+
+        ScenarioAction.objects.create(
+            scenario=scenario,
+            action_type=action_type,
+            product=prod,
+            title=prod.name[:80],
+            amount=amount,
+            months=months,
+            start_after_months=waiting,
+        )
+
+        rec.scenario = scenario
+        rec.status = Recommendation.Status.ACCEPTED
+        rec.save(update_fields=["scenario", "status"])
+
+    run_scenario_simulation(scenario, horizon_months=12, runs=500, save=True)
+    messages.success(
+        request,
+        f"جهان موازی «{scenario.title}» ساخته و شبیه‌سازی شد؛ اکنون می‌توانید آن را کنار سایر مسیرها مقایسه کنید.",
+    )
+    return redirect("accounts:scenario_compare")
+
+
+@login_required
+@require_POST
+def recommendation_status_view(request, pk: int):
+    rec = get_object_or_404(Recommendation, pk=pk, user=request.user)
+    new_status = request.POST.get("status")
+    if new_status in (Recommendation.Status.ACCEPTED, Recommendation.Status.DISMISSED, Recommendation.Status.NEW):
+        rec.status = new_status
+        rec.save(update_fields=["status"])
+        if new_status == Recommendation.Status.ACCEPTED:
+            messages.success(request, f"پیشنهاد «{rec.product.name}» به عنوان پذیرفته‌شده ثبت شد.")
+        elif new_status == Recommendation.Status.DISMISSED:
+            messages.info(request, f"پیشنهاد «{rec.product.name}» از فهرست فعال کنار گذاشته شد.")
+        else:
+            messages.info(request, f"پیشنهاد «{rec.product.name}» دوباره به فهرست فعال برگشت.")
+    return redirect("accounts:recommendation_list")
+
+
+# -------------------- کاتالوگ محصولات مالی --------------------
+
+
+@login_required
+def product_list_view(request):
+    kind_filter = request.GET.get("kind", "")
+    q = (request.GET.get("q") or "").strip()
+
+    products = FinancialProduct.objects.all().order_by("-is_active", "kind", "name")
+    if kind_filter in {k for k, _ in FinancialProduct.Kind.choices}:
+        products = products.filter(kind=kind_filter)
+    if q:
+        products = products.filter(Q(name__icontains=q) | Q(provider__icontains=q))
+
+    event_labels = dict(LifeEventKind.choices)
+    product_rows = []
+    for p in products:
+        covered_labels = [event_labels.get(code, code) for code in (p.covered_events or [])]
+        product_rows.append({"product": p, "covered_labels": covered_labels})
+
+    return render(
+        request,
+        "accounts/products/list.html",
+        {
+            "product_rows": product_rows,
+            "kind_choices": FinancialProduct.Kind.choices,
+            "kind_filter": kind_filter,
+            "q": q,
+        },
+    )
+
+
+@login_required
+def product_create_view(request):
+    form = FinancialProductForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        prod = form.save(commit=False)
+        prod.is_sample = False
+        prod.save()
+        messages.success(request, f"محصول مالی «{prod.name}» به کاتالوگ اضافه شد.")
+        return redirect("accounts:product_list")
+
+    return render(
+        request,
+        "accounts/products/form.html",
+        {"form": form, "is_edit": False},
+    )
+
+
+@login_required
+def product_edit_view(request, pk: int):
+    prod = get_object_or_404(FinancialProduct, pk=pk)
+    form = FinancialProductForm(request.POST or None, instance=prod)
+    if request.method == "POST" and form.is_valid():
+        updated = form.save()
+        messages.success(request, f"تغییرات محصول «{updated.name}» ذخیره شد.")
+        return redirect("accounts:product_list")
+
+    return render(
+        request,
+        "accounts/products/form.html",
+        {"form": form, "product": prod, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def product_toggle_active_view(request, pk: int):
+    prod = get_object_or_404(FinancialProduct, pk=pk)
+    prod.is_active = not prod.is_active
+    prod.save(update_fields=["is_active"])
+    state_txt = "فعال" if prod.is_active else "غیرفعال"
+    messages.info(request, f"محصول «{prod.name}» {state_txt} شد.")
+    return redirect("accounts:product_list")
+
+
+@login_required
+@require_POST
+def product_delete_view(request, pk: int):
+    prod = get_object_or_404(FinancialProduct, pk=pk)
+    name = prod.name
+    prod.delete()
+    messages.warning(request, f"محصول «{name}» از کاتالوگ حذف شد.")
+    return redirect("accounts:product_list")
+
+
+# -------------------- خرید پیش از خرید و پارک ۴۸ ساعته --------------------
+
+
+@login_required
+def purchase_check_view(request):
+    form = PurchaseCheckForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        cd = form.cleaned_data
+        pc = evaluate_purchase_check(
+            user=request.user,
+            title=cd["title"],
+            amount=cd["amount"],
+            installment_months=cd.get("installment_months", 0),
+            category=cd.get("category"),
+            impacted_goal=cd.get("impacted_goal"),
+        )
+        messages.success(request, f"اثر خرید «{pc.title}» روی جریان نقدی و امتیاز آرامش شما محاسبه شد.")
+        return redirect(f"{redirect('accounts:purchase_check').url}?highlight={pc.pk}")
+
+    checks = (
+        PurchaseCheck.objects.filter(user=request.user)
+        .select_related("category", "impacted_goal")
+        .order_by("-created_at")
+    )
+
+    highlight_obj = None
+    hl_id = request.GET.get("highlight")
+    if hl_id and hl_id.isdigit():
+        highlight_obj = checks.filter(pk=int(hl_id)).first()
+
+    skipped_qs = checks.filter(status=PurchaseCheck.Status.SKIPPED)
+    parked_qs = checks.filter(status=PurchaseCheck.Status.PARKED)
+    stats = {
+        "saved_total": skipped_qs.aggregate(s=Sum("amount"))["s"] or 0,
+        "skipped_count": skipped_qs.count(),
+        "parked_count": parked_qs.count(),
+        "total_count": checks.count(),
+    }
+
+    user_accounts = BankAccount.objects.filter(user=request.user).order_by("-status", "title")
+    active_goals = Goal.objects.filter(user=request.user, status=Goal.Status.ACTIVE).order_by("priority")
+
+    return render(
+        request,
+        "accounts/purchase/index.html",
+        {
+            "form": form,
+            "checks": checks,
+            "highlight_obj": highlight_obj,
+            "stats": stats,
+            "user_accounts": user_accounts,
+            "active_goals": active_goals,
+            "now": timezone.now(),
+        },
+    )
+
+
+@login_required
+@require_POST
+def purchase_park_view(request, pk: int):
+    pc = get_object_or_404(PurchaseCheck, pk=pk, user=request.user)
+    pc.status = PurchaseCheck.Status.PARKED
+    pc.remind_at = timezone.now() + datetime.timedelta(hours=48)
+    pc.save(update_fields=["status", "remind_at"])
+    messages.info(
+        request,
+        f"خرید «{pc.title}» به مدت ۴۸ ساعت پارک شد؛ پس از پایان تایمر دوباره با آرامش تصمیم بگیرید.",
+    )
+    return redirect("accounts:purchase_check")
+
+
+@login_required
+@require_POST
+def purchase_bought_view(request, pk: int):
+    pc = get_object_or_404(PurchaseCheck, pk=pk, user=request.user)
+    record_tx = request.POST.get("record_transaction") in ("1", "true", "on", "yes")
+    account_id = request.POST.get("account_id")
+
+    with transaction.atomic():
+        pc.status = PurchaseCheck.Status.BOUGHT
+        pc.remind_at = None
+        pc.save(update_fields=["status", "remind_at"])
+
+        if record_tx:
+            account = None
+            if account_id and str(account_id).isdigit():
+                account = BankAccount.objects.filter(pk=int(account_id), user=request.user).first()
+            if not account:
+                account = BankAccount.objects.filter(
+                    user=request.user, status=BankAccount.Status.ACTIVE
+                ).first()
+
+            if account:
+                tx_amount = (
+                    int(round(pc.amount / pc.installment_months))
+                    if pc.installment_months and pc.installment_months > 0
+                    else pc.amount
+                )
+                desc = (
+                    f"قسط اول خرید: {pc.title}"
+                    if pc.installment_months and pc.installment_months > 0
+                    else f"ثبت از خرید پیش از خرید: {pc.title}"
+                )
+                Transaction.objects.create(
+                    account=account,
+                    direction=Direction.OUT,
+                    amount=max(1, tx_amount),
+                    occurred_at=timezone.now(),
+                    category=pc.category,
+                    merchant=pc.title[:100],
+                    description=desc[:255],
+                    source=DataSource.MANUAL,
+                    categorized_by=Transaction.CategorizedBy.USER if pc.category else Transaction.CategorizedBy.DEFAULT,
+                    confidence=100 if pc.category else 60,
+                    needs_review=pc.category is None,
+                )
+                apply_balance_delta(account, Direction.OUT, max(1, tx_amount), sign=1)
+                messages.success(
+                    request,
+                    f"خرید «{pc.title}» ثبت شد و تراکنش برداشت آن در حساب «{account.title}» منظور گردید.",
+                )
+                return redirect("accounts:purchase_check")
+
+    messages.info(request, f"وضعیت «{pc.title}» به «خریداری شد» تغییر یافت.")
+    return redirect("accounts:purchase_check")
+
+
+@login_required
+@require_POST
+def purchase_skip_view(request, pk: int):
+    pc = get_object_or_404(PurchaseCheck, pk=pk, user=request.user)
+    transfer_to_goal = request.POST.get("transfer_to_goal") in ("1", "true", "on", "yes")
+    goal_id = request.POST.get("goal_id")
+
+    with transaction.atomic():
+        pc.status = PurchaseCheck.Status.SKIPPED
+        pc.remind_at = None
+        pc.save(update_fields=["status", "remind_at"])
+
+        if transfer_to_goal:
+            goal = None
+            if goal_id and str(goal_id).isdigit():
+                goal = Goal.objects.filter(pk=int(goal_id), user=request.user).first()
+            elif pc.impacted_goal_id:
+                goal = pc.impacted_goal
+
+            if goal:
+                goal.saved_amount += pc.amount
+                if goal.saved_amount >= goal.target_amount and goal.status == Goal.Status.ACTIVE:
+                    goal.status = Goal.Status.DONE
+                goal.save(update_fields=["saved_amount", "status"])
+                messages.success(
+                    request,
+                    f"آفرین! پیروزی آرامش ثبت شد و مبلغ صرفه‌جویی‌شده به پس‌انداز هدف «{goal.title}» اضافه گردید.",
+                )
+                return redirect("accounts:purchase_check")
+
+    messages.success(request, f"آفرین! انصراف از «{pc.title}» به عنوان «پیروزی آرامش» ثبت شد.")
+    return redirect("accounts:purchase_check")
+
+
+@login_required
+def purchase_edit_view(request, pk: int):
+    pc = get_object_or_404(PurchaseCheck, pk=pk, user=request.user)
+    form = PurchaseCheckForm(request.POST or None, instance=pc, user=request.user)
+
+    if request.method == "POST" and form.is_valid():
+        cd = form.cleaned_data
+        evaluate_purchase_check(
+            user=request.user,
+            title=cd["title"],
+            amount=cd["amount"],
+            installment_months=cd.get("installment_months", 0),
+            category=cd.get("category"),
+            impacted_goal=cd.get("impacted_goal"),
+            instance=pc,
+        )
+        messages.success(request, f"خرید «{pc.title}» ویرایش و مجدداً ارزیابی شد.")
+        return redirect(f"{redirect('accounts:purchase_check').url}?highlight={pc.pk}")
+
+    return render(
+        request,
+        "accounts/purchase/edit.html",
+        {"form": form, "purchase": pc},
+    )
+
+
+@login_required
+@require_POST
+def purchase_delete_view(request, pk: int):
+    pc = get_object_or_404(PurchaseCheck, pk=pk, user=request.user)
+    title = pc.title
+    pc.delete()
+    messages.warning(request, f"سابقهٔ بررسی خرید «{title}» حذف شد.")
+    return redirect("accounts:purchase_check")
+
+
+# ==================== ویوهای گام ۹: بازنشانی دمو، مرکز هشدارها و کارنامهٔ دقت همزاد ====================
+
+
+@login_required
+@require_POST
+def demo_sara_reset_view(request):
+    """بازنشانی کامل داده‌های دموی سارا (فقط در حالت DEBUG=True)."""
+    if not settings.DEBUG:
+        messages.error(request, "بازنشانی دادهٔ دمو فقط در محیط توسعه (DEBUG=True) مجاز است.")
+        return redirect("accounts:dashboard")
+
+    call_command("seed_hamzad", reset=True)
+    sara = User.objects.filter(phone=DEMO_SARA_PHONE).first()
+    if sara:
+        login(request, sara, backend="django.contrib.auth.backends.ModelBackend")
+        messages.success(request, "داده‌های دموی سارا با موفقیت به حالت اولیه بازنشانی شد.")
+        return redirect("accounts:dashboard")
+
+    messages.warning(request, "بازنشانی انجام شد اما اکانت سارا پیدا نشد.")
+    return redirect("accounts:landing")
+
+
+# -------------------- مرکز هشدارها --------------------
+
+
+@login_required
+def alert_list_view(request):
+    severity_filter = request.GET.get("severity", "")
+    kind_filter = request.GET.get("kind", "")
+    read_filter = request.GET.get("read", "all")
+
+    qs = Alert.objects.filter(user=request.user).order_by("is_read", "-created_at")
+
+    if severity_filter in {k for k, _ in Alert.Severity.choices}:
+        qs = qs.filter(severity=severity_filter)
+    if kind_filter in {k for k, _ in Alert.Kind.choices}:
+        qs = qs.filter(kind=kind_filter)
+    if read_filter == "unread":
+        qs = qs.filter(is_read=False)
+    elif read_filter == "read":
+        qs = qs.filter(is_read=True)
+
+    alert_rows = [
+        {
+            "alert": a,
+            "action_url": _alert_action_url(a.kind),
+        }
+        for a in qs
+    ]
+
+    all_user_alerts = Alert.objects.filter(user=request.user)
+    counts = {
+        "unread": all_user_alerts.filter(is_read=False).count(),
+        "danger": all_user_alerts.filter(is_read=False, severity=Alert.Severity.DANGER).count(),
+        "warning": all_user_alerts.filter(is_read=False, severity=Alert.Severity.WARNING).count(),
+        "total": all_user_alerts.count(),
+    }
+
+    return render(
+        request,
+        "accounts/alerts/list.html",
+        {
+            "alert_rows": alert_rows,
+            "counts": counts,
+            "severity_choices": Alert.Severity.choices,
+            "kind_choices": Alert.Kind.choices,
+            "severity_filter": severity_filter,
+            "kind_filter": kind_filter,
+            "read_filter": read_filter,
+        },
+    )
+
+
+@login_required
+@require_POST
+def alert_refresh_view(request):
+    created = refresh_user_alerts(request.user)
+    if created:
+        messages.success(request, f"{created} هشدار هوشمند جدید بر اساس وضعیت امروز شما تولید شد.")
+    else:
+        messages.info(request, "وضعیت بررسی شد؛ هشدار جدیدی فراتر از موارد فعلی وجود ندارد.")
+    return redirect("accounts:alert_list")
+
+
+@login_required
+@require_POST
+def alert_mark_read_view(request, pk: int):
+    alert = get_object_or_404(Alert, pk=pk, user=request.user)
+    if request.POST.get("toggle") == "1":
+        alert.is_read = not alert.is_read
+    else:
+        alert.is_read = True
+    alert.save(update_fields=["is_read"])
+
+    unread_count = Alert.objects.filter(user=request.user, is_read=False).count()
+    is_ajax = (
+        request.headers.get("x-requested-with") == "XMLHttpRequest"
+        or "application/json" in request.headers.get("accept", "")
+    )
+    if is_ajax:
+        return JsonResponse(
+            {
+                "ok": True,
+                "is_read": alert.is_read,
+                "unread_count": unread_count,
+            }
+        )
+
+    messages.info(request, "وضعیت هشدار به‌روزرسانی شد.")
+    next_url = _safe_next_url(request)
+    if next_url:
+        return redirect(next_url)
+    return redirect("accounts:alert_list")
+
+
+@login_required
+@require_POST
+def alert_mark_all_read_view(request):
+    updated = Alert.objects.filter(user=request.user, is_read=False).update(is_read=True)
+    if updated:
+        messages.success(request, f"{updated} هشدار به عنوان خوانده‌شده علامت‌گذاری شد.")
+    else:
+        messages.info(request, "همهٔ هشدارها از قبل خوانده شده‌اند.")
+    return redirect("accounts:alert_list")
+
+
+@login_required
+@require_POST
+def alert_delete_view(request, pk: int):
+    alert = get_object_or_404(Alert, pk=pk, user=request.user)
+    alert.delete()
+    messages.warning(request, "هشدار حذف شد.")
+    return redirect("accounts:alert_list")
+
+
+# -------------------- کارنامهٔ دقت همزاد (ForecastAudit) --------------------
+
+
+@login_required
+def audit_list_view(request):
+    """کارنامهٔ شفاف دقت پیش‌بینی‌های همزاد در برابر واقعیت ماه‌به‌ماه جلالی."""
+    audits = list(
+        ForecastAudit.objects.filter(user=request.user)
+        .select_related("scenario")
+        .order_by("-jalali_year", "-jalali_month")
+    )
+
+    total_count = len(audits)
+    in_band_count = sum(1 for a in audits if a.in_confidence_band)
+    accuracy_pct = round((in_band_count / total_count) * 100, 1) if total_count else 0.0
+
+    audit_rows = []
+    abs_diffs = []
+    for a in audits:
+        diff_from_p50 = a.actual_balance - a.predicted_p50
+        abs_diffs.append(abs(diff_from_p50))
+        audit_rows.append(
+            {
+                "audit": a,
+                "month_label": f"{JALALI_MONTH_NAMES.get(a.jalali_month, a.jalali_month)} {a.jalali_year}",
+                "diff_from_p50": diff_from_p50,
+            }
+        )
+    avg_abs_drift = int(round(sum(abs_diffs) / len(abs_diffs))) if abs_diffs else 0
+
+    chronological = list(reversed(audits))
+    audit_chart = {
+        "labels": [f"{a.jalali_year}/{a.jalali_month:02d}" for a in chronological],
+        "p10": [_rial_to_toman_int(a.predicted_p10) for a in chronological],
+        "p50": [_rial_to_toman_int(a.predicted_p50) for a in chronological],
+        "p90": [_rial_to_toman_int(a.predicted_p90) for a in chronological],
+        "actual": [_rial_to_toman_int(a.actual_balance) for a in chronological],
+        "in_band": [a.in_confidence_band for a in chronological],
+    }
+
+    return render(
+        request,
+        "accounts/accuracy/list.html",
+        {
+            "audit_rows": audit_rows,
+            "total_count": total_count,
+            "in_band_count": in_band_count,
+            "out_band_count": total_count - in_band_count,
+            "accuracy_pct": accuracy_pct,
+            "avg_abs_drift": avg_abs_drift,
+            "audit_chart": audit_chart,
+            "generate_form": ForecastAuditGenerateForm(),
+        },
+    )
+
+
+@login_required
+@require_POST
+def audit_generate_view(request):
+    """استخراج خودکار بازهٔ p10/p50/p90 از آخرین شبیه‌سازی مسیر فعال و ثبت ارزیابی دقت."""
+    form = ForecastAuditGenerateForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "لطفاً سال و ماه جلالی معتبری انتخاب کنید.")
+        return redirect("accounts:audit_list")
+
+    jy = form.cleaned_data["jalali_year"]
+    jm = form.cleaned_data["jalali_month"]
+    actual_balance = form.cleaned_data.get("actual_balance")
+    drift_reason = (form.cleaned_data.get("drift_reason") or "").strip()
+
+    if actual_balance is None:
+        actual_balance = (
+            BankAccount.objects.filter(user=request.user, status=BankAccount.Status.ACTIVE)
+            .aggregate(s=Sum("balance"))["s"]
+            or 0
+        )
+
+    scenario = (
+        Scenario.objects.filter(user=request.user, is_selected=True).first()
+        or ensure_baseline_scenario(request.user)
+    )
+    sim_result = _ensure_scenario_result(scenario)
+
+    target_key = f"{jy}/{jm:02d}"
+    matched_month = next(
+        (m for m in (sim_result.monthly or []) if m.get("month") == target_key),
+        None,
+    )
+
+    fallback_note = ""
+    if matched_month:
+        p10 = int(matched_month["p10"])
+        p50 = int(matched_month["p50"])
+        p90 = int(matched_month["p90"])
+    elif sim_result.monthly:
+        first_m = sim_result.monthly[0]
+        p10 = int(first_m["p10"])
+        p50 = int(first_m["p50"])
+        p90 = int(first_m["p90"])
+        fallback_note = " (از نزدیک‌ترین افق شبیه‌سازی استفاده شد)"
+    else:
+        p50 = actual_balance
+        p10 = int(round(actual_balance * 0.85))
+        p90 = int(round(actual_balance * 1.15))
+        fallback_note = " (برآورد پایه)"
+
+    audit, created = ForecastAudit.objects.update_or_create(
+        user=request.user,
+        jalali_year=jy,
+        jalali_month=jm,
+        defaults={
+            "scenario": scenario,
+            "predicted_p10": p10,
+            "predicted_p50": p50,
+            "predicted_p90": p90,
+            "actual_balance": actual_balance,
+            "drift_reason": drift_reason,
+        },
+    )
+
+    band_msg = "درون بازهٔ اطمینان p10..p90 قرار گرفت" if audit.in_confidence_band else "خارج از بازهٔ پیش‌بینی بود"
+    verb = "ثبت" if created else "به‌روزرسانی"
+    messages.success(
+        request,
+        f"ارزیابی دقت ماه {target_key} {verb} شد{fallback_note}؛ واقعیت {band_msg}.",
+    )
+    return redirect("accounts:audit_list")
+
+
+@login_required
+def audit_create_view(request):
+    form = ForecastAuditForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        audit = form.save(commit=False)
+        audit.user = request.user
+        audit.save()
+        messages.success(
+            request,
+            f"ارزیابی ماه {audit.jalali_year}/{audit.jalali_month:02d} با موفقیت ثبت شد.",
+        )
+        return redirect("accounts:audit_list")
+
+    return render(
+        request,
+        "accounts/accuracy/form.html",
+        {"form": form, "is_edit": False},
+    )
+
+
+@login_required
+def audit_edit_view(request, pk: int):
+    audit = get_object_or_404(ForecastAudit, pk=pk, user=request.user)
+    form = ForecastAuditForm(request.POST or None, instance=audit, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        updated = form.save()
+        messages.success(
+            request,
+            f"ارزیابی ماه {updated.jalali_year}/{updated.jalali_month:02d} به‌روزرسانی شد.",
+        )
+        return redirect("accounts:audit_list")
+
+    return render(
+        request,
+        "accounts/accuracy/form.html",
+        {"form": form, "audit": audit, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def audit_delete_view(request, pk: int):
+    audit = get_object_or_404(ForecastAudit, pk=pk, user=request.user)
+    label = f"{audit.jalali_year}/{audit.jalali_month:02d}"
+    audit.delete()
+    messages.warning(request, f"ارزیابی دقت ماه {label} حذف شد.")
+    return redirect("accounts:audit_list")

@@ -1,0 +1,211 @@
+{% load static hamzad_tags %}
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}همزاد — دستیار هوشمند مالی{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'hamzad/css/app.css' %}">
+  {% block extra_css %}{% endblock %}
+</head>
+<body class="hamzad-body {% if user.is_authenticated %}has-sidebar{% endif %}">
+
+  <div class="hamzad-bg" aria-hidden="true"></div>
+
+  {% if user.is_authenticated %}
+  <!-- سایدبار دسکتاپ -->
+  <aside class="hamzad-sidebar d-none d-lg-flex flex-column">
+    <div class="sidebar-brand d-flex align-items-center justify-content-between px-3 py-3">
+      <a href="{% nav_url 'accounts:dashboard' %}" class="d-flex align-items-center gap-2 text-decoration-none">
+        <div class="hamzad-logo-mark">◈</div>
+        <div>
+          <div class="fw-bold fs-5 text-white lh-1">همزاد</div>
+          <small class="text-teal-muted" style="font-size:0.72rem;">نسخهٔ دیجیتال مالی</small>
+        </div>
+      </a>
+    </div>
+
+    <nav class="sidebar-nav flex-grow-1 px-2 py-2 overflow-y-auto">
+      <div class="nav-section-label">نمای کلی</div>
+      <a href="{% nav_url 'accounts:dashboard' %}" class="hamzad-nav-link {% nav_active 'accounts:dashboard' %}">
+        <span>داشبورد صبحگاهی</span>
+      </a>
+      <a href="{% nav_url 'accounts:alert_list' %}" class="hamzad-nav-link {% nav_active 'accounts:alert_list' %}">
+        <span>مرکز هشدارها</span>
+        {% if unread_alerts_count %}
+        <span class="badge bg-danger rounded-pill ms-auto">{{ unread_alerts_count }}</span>
+        {% endif %}
+      </a>
+
+      <div class="nav-section-label">تراکنش‌ها و حساب‌ها</div>
+      <a href="{% nav_url 'accounts:account_list' %}" class="hamzad-nav-link {% nav_active 'accounts:account_list' 'accounts:account_create' 'accounts:account_edit' %}">
+        <span>حساب‌های بانکی</span>
+      </a>
+      <a href="{% nav_url 'accounts:transaction_list' %}" class="hamzad-nav-link {% nav_active 'accounts:transaction_list' 'accounts:transaction_create' 'accounts:transaction_edit' %}">
+        <span>تراکنش‌ها</span>
+      </a>
+      <a href="{% nav_url 'accounts:transaction_review' %}" class="hamzad-nav-link {% nav_active 'accounts:transaction_review' %}">
+        <span>برای چه بود؟</span>
+        {% if pending_review_count %}
+        <span class="badge bg-warning text-dark rounded-pill ms-auto">{{ pending_review_count }}</span>
+        {% endif %}
+      </a>
+      <a href="{% nav_url 'accounts:import_center' %}" class="hamzad-nav-link {% nav_active 'accounts:import_center' %}">
+        <span>ورود داده (پیامک/CSV)</span>
+      </a>
+
+      <div class="nav-section-label">برنامه‌ریزی</div>
+      <a href="{% nav_url 'accounts:recurring_list' %}" class="hamzad-nav-link {% nav_active 'accounts:recurring_list' 'accounts:recurring_create' 'accounts:recurring_edit' %}">
+        <span>اقساط و تعهدات</span>
+      </a>
+      <a href="{% nav_url 'accounts:budget_list' %}" class="hamzad-nav-link {% nav_active 'accounts:budget_list' 'accounts:budget_create' 'accounts:budget_edit' %}">
+        <span>بودجهٔ ماه جلالی</span>
+      </a>
+      <a href="{% nav_url 'accounts:goal_list' %}" class="hamzad-nav-link {% nav_active 'accounts:goal_list' 'accounts:goal_create' 'accounts:goal_edit' %}">
+        <span>هدف‌ها و صندوق اضطراری</span>
+      </a>
+
+      <div class="nav-section-label">آینده و تصمیم‌سازی</div>
+      <a href="{% nav_url 'accounts:scenario_compare' %}" class="hamzad-nav-link {% nav_active 'accounts:scenario_compare' 'accounts:scenario_detail' 'accounts:scenario_create' 'accounts:scenario_edit' %}">
+        <span>جهان‌های موازی</span>
+      </a>
+      <a href="{% nav_url 'accounts:recommendation_list' %}" class="hamzad-nav-link {% nav_active 'accounts:recommendation_list' %}">
+        <span>پیشنهادهای هوشمند</span>
+      </a>
+      <a href="{% nav_url 'accounts:purchase_check' %}" class="hamzad-nav-link {% nav_active 'accounts:purchase_check' 'accounts:purchase_edit' %}">
+        <span>خرید پیش از خرید</span>
+      </a>
+      <a href="{% nav_url 'accounts:audit_list' %}" class="hamzad-nav-link {% nav_active 'accounts:audit_list' 'accounts:audit_create' 'accounts:audit_edit' %}">
+        <span>کارنامهٔ دقت همزاد</span>
+      </a>
+
+      <div class="nav-section-label">تنظیمات و یادگیری</div>
+      <a href="{% nav_url 'accounts:category_list' %}" class="hamzad-nav-link {% nav_active 'accounts:category_list' 'accounts:category_create' 'accounts:category_edit' %}">
+        <span>دسته‌بندی‌ها</span>
+      </a>
+      <a href="{% nav_url 'accounts:rule_list' %}" class="hamzad-nav-link {% nav_active 'accounts:rule_list' 'accounts:rule_create' 'accounts:rule_edit' %}">
+        <span>قوانین پذیرنده</span>
+      </a>
+      <a href="{% nav_url 'accounts:product_list' %}" class="hamzad-nav-link {% nav_active 'accounts:product_list' 'accounts:product_create' 'accounts:product_edit' %}">
+        <span>کاتالوگ محصولات</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer p-3 border-top border-glass">
+      <div class="d-flex align-items-center justify-content-between gap-2">
+        <a href="{% url 'accounts:profile' %}" class="d-flex align-items-center gap-2 text-decoration-none text-white text-truncate">
+          <div class="avatar-circle">{{ request.user.first_name|default:request.user.phone|slice:":1" }}</div>
+          <div class="text-truncate">
+            <div class="small fw-semibold text-truncate">{{ request.user.first_name|default:"کاربر" }} {{ request.user.last_name }}</div>
+            <div class="text-teal-muted" style="font-size:0.72rem;" dir="ltr">{{ request.user.phone }}</div>
+          </div>
+        </a>
+        <form method="post" action="{% url 'accounts:sign_out' %}" class="m-0">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-glass text-danger" title="خروج">خروج</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+
+  <!-- منوی کشویی موبایل -->
+  <div class="offcanvas offcanvas-start hamzad-offcanvas" tabindex="-1" id="mobileSidebar" aria-hidden="true">
+    <div class="offcanvas-header border-bottom border-glass">
+      <div class="d-flex align-items-center gap-2">
+        <div class="hamzad-logo-mark">◈</div>
+        <span class="fw-bold fs-5 text-white">همزاد</span>
+      </div>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="بستن">✕</button>
+    </div>
+    <div class="offcanvas-body d-flex flex-column p-2">
+      <a href="{% nav_url 'accounts:dashboard' %}" class="hamzad-nav-link {% nav_active 'accounts:dashboard' %}">داشبورد صبحگاهی</a>
+      <a href="{% nav_url 'accounts:alert_list' %}" class="hamzad-nav-link {% nav_active 'accounts:alert_list' %}">مرکز هشدارها</a>
+      <a href="{% nav_url 'accounts:account_list' %}" class="hamzad-nav-link {% nav_active 'accounts:account_list' %}">حساب‌های بانکی</a>
+      <a href="{% nav_url 'accounts:transaction_list' %}" class="hamzad-nav-link {% nav_active 'accounts:transaction_list' %}">تراکنش‌ها</a>
+      <a href="{% nav_url 'accounts:transaction_review' %}" class="hamzad-nav-link {% nav_active 'accounts:transaction_review' %}">برای چه بود؟</a>
+      <a href="{% nav_url 'accounts:import_center' %}" class="hamzad-nav-link {% nav_active 'accounts:import_center' %}">ورود داده</a>
+      <a href="{% nav_url 'accounts:recurring_list' %}" class="hamzad-nav-link {% nav_active 'accounts:recurring_list' %}">اقساط و تعهدات</a>
+      <a href="{% nav_url 'accounts:budget_list' %}" class="hamzad-nav-link {% nav_active 'accounts:budget_list' %}">بودجهٔ ماهانه</a>
+      <a href="{% nav_url 'accounts:goal_list' %}" class="hamzad-nav-link {% nav_active 'accounts:goal_list' %}">هدف‌ها</a>
+      <a href="{% nav_url 'accounts:scenario_compare' %}" class="hamzad-nav-link {% nav_active 'accounts:scenario_compare' %}">جهان‌های موازی</a>
+      <a href="{% nav_url 'accounts:recommendation_list' %}" class="hamzad-nav-link {% nav_active 'accounts:recommendation_list' %}">پیشنهادهای هوشمند</a>
+      <a href="{% nav_url 'accounts:purchase_check' %}" class="hamzad-nav-link {% nav_active 'accounts:purchase_check' %}">خرید پیش از خرید</a>
+      <a href="{% nav_url 'accounts:audit_list' %}" class="hamzad-nav-link {% nav_active 'accounts:audit_list' %}">کارنامهٔ دقت</a>
+      <a href="{% nav_url 'accounts:category_list' %}" class="hamzad-nav-link {% nav_active 'accounts:category_list' %}">دسته‌بندی‌ها</a>
+      <a href="{% nav_url 'accounts:rule_list' %}" class="hamzad-nav-link {% nav_active 'accounts:rule_list' %}">قوانین پذیرنده</a>
+      <a href="{% nav_url 'accounts:product_list' %}" class="hamzad-nav-link {% nav_active 'accounts:product_list' %}">محصولات مالی</a>
+      <a href="{% url 'accounts:profile' %}" class="hamzad-nav-link {% nav_active 'accounts:profile' %}">پروفایل و رضایت‌ها</a>
+      <form method="post" action="{% url 'accounts:sign_out' %}" class="mt-auto p-2">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-outline-danger btn-sm w-100">خروج از حساب</button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- محتوای اصلی -->
+  <div class="hamzad-main-wrap">
+    {% if user.is_authenticated %}
+    <header class="hamzad-topbar d-flex align-items-center justify-content-between px-3 px-lg-4 py-2">
+      <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-glass btn-sm d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobileSidebar">☰</button>
+        <h1 class="h6 fw-bold text-white mb-0">{% block page_title %}همزاد{% endblock %}</h1>
+      </div>
+
+      <div class="d-flex align-items-center gap-2">
+        <a href="{% nav_url 'accounts:transaction_review' %}" class="btn btn-glass btn-sm">
+          بررسی {% if pending_review_count %}<span class="badge bg-warning text-dark">{{ pending_review_count }}</span>{% endif %}
+        </a>
+        <a href="{% nav_url 'accounts:alert_list' %}" class="btn btn-glass btn-sm">
+          هشدار {% if unread_alerts_count %}<span class="badge bg-danger">{{ unread_alerts_count }}</span>{% endif %}
+        </a>
+        <a href="{% url 'accounts:profile' %}" class="btn btn-glass btn-sm d-none d-sm-inline-flex">
+          {{ request.user.first_name|default:"پروفایل" }}
+        </a>
+      </div>
+    </header>
+    {% endif %}
+
+    <main class="{% if user.is_authenticated %}container-fluid px-3 px-lg-4 py-4 pb-5 mb-5 mb-lg-0{% endif %}">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  {% if user.is_authenticated %}
+  <!-- نوار ناوبری پایین موبایل -->
+  <nav class="hamzad-bottom-nav d-lg-none">
+    <a href="{% nav_url 'accounts:dashboard' %}" class="bottom-nav-item {% nav_active 'accounts:dashboard' %}">خانه</a>
+    <a href="{% nav_url 'accounts:transaction_list' %}" class="bottom-nav-item {% nav_active 'accounts:transaction_list' %}">تراکنش</a>
+    <a href="{% nav_url 'accounts:scenario_compare' %}" class="bottom-nav-item {% nav_active 'accounts:scenario_compare' %}">آینده</a>
+    <a href="{% nav_url 'accounts:purchase_check' %}" class="bottom-nav-item {% nav_active 'accounts:purchase_check' %}">خرید</a>
+    <a href="{% url 'accounts:profile' %}" class="bottom-nav-item {% nav_active 'accounts:profile' %}">پروفایل</a>
+  </nav>
+  {% endif %}
+
+  <!-- کانتینر پیام‌های Toast و پنجرهٔ تأیید حذف -->
+  <div id="hzToastContainer" class="hz-toast-container"></div>
+  <div id="hzConfirmOverlay" class="hz-confirm-overlay d-none">
+    <div class="glass-card p-4" style="max-width:400px;width:92%;">
+      <h6 id="hzConfirmTitle" class="fw-bold text-white mb-2">تأیید عملیات</h6>
+      <p id="hzConfirmText" class="small text-teal-muted mb-4"></p>
+      <div class="d-flex justify-content-end gap-2">
+        <button type="button" id="hzConfirmCancel" class="btn btn-sm btn-glass">انصراف</button>
+        <button type="button" id="hzConfirmOk" class="btn btn-sm btn-danger">بله، حذف شود</button>
+      </div>
+    </div>
+  </div>
+
+  {% if messages %}
+  <script id="django-messages-json" type="application/json">
+    [
+      {% for message in messages %}
+      {"level": "{{ message.tags|escapejs }}", "text": "{{ message|escapejs }}"}{% if not forloop.last %},{% endif %}
+      {% endfor %}
+    ]
+  </script>
+  {% endif %}
+
+  <script src="{% static 'hamzad/js/app.js' %}"></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>
