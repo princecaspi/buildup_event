@@ -1,0 +1,379 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}جهان‌های موازی مالی | همزاد{% endblock %}
+{% block page_title %}جهان‌های موازی مالی{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">
+      <i class="bi bi-diagram-3 text-primary me-1"></i>
+      مقایسهٔ جهان‌های موازی آینده
+    </h4>
+    <p class="text-muted small mb-0">
+      مسیرهای مختلف (وام، سپرده، اصلاح خرج، بیمه یا آزمون ضربهٔ زندگی) را کنار هم ببینید و با «آینهٔ تورم» قدرت خرید واقعی آن‌ها را بسنجید.
+    </p>
+  </div>
+  <a href="{% url 'accounts:scenario_create' %}" class="btn btn-primary">
+    <i class="bi bi-plus-lg me-1"></i>
+    ساخت جهان موازی جدید
+  </a>
+</div>
+
+<!-- کارت نمودار شاخه‌دار مونت‌کارلو -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <span class="fw-semibold small text-muted">انتخاب مسیرها روی نمودار (حداکثر ۴ مسیر):</span>
+      {% for r in rows %}
+      <div class="form-check form-check-inline mb-0">
+        <input
+          class="form-check-input js-scenario-toggle"
+          type="checkbox"
+          id="scToggle{{ r.scenario.pk }}"
+          value="{{ r.scenario.pk }}"
+          {% if r.checked_default %}checked{% endif %}
+        >
+        <label class="form-check-label small fw-medium d-inline-flex align-items-center gap-1" for="scToggle{{ r.scenario.pk }}">
+          <span class="rounded-circle d-inline-block" style="width:10px;height:10px;background:{{ r.color }};"></span>
+          {{ r.scenario.title }}
+        </label>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" role="switch" id="toggleInflationMirror">
+        <label class="form-check-label small fw-semibold text-warning-emphasis" for="toggleInflationMirror">
+          <i class="bi bi-fire me-1"></i>آینهٔ تورم (قدرت خرید واقعی)
+        </label>
+      </div>
+      <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" role="switch" id="toggleUncertaintyBand">
+        <label class="form-check-label small" for="toggleUncertaintyBand">
+          بازهٔ عدم قطعیت (p10 تا p90)
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card-body">
+    <div id="inflationBanner" class="alert alert-warning py-2 px-3 small d-none mb-3">
+      <i class="bi bi-info-circle me-1"></i>
+      <strong>حالت آینهٔ تورم فعال است:</strong>
+      اعداد نمودار به قدرت خرید «تومان امروز» تعدیل شده‌اند تا ببینید هر مسیر واقعاً چقدر ثروت شما را حفظ می‌کند.
+    </div>
+    <div style="position: relative; min-height: 330px;">
+      <canvas id="scenariosCompareChart"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- جدول مقایسهٔ کنارهم مسیرها -->
+<div class="card border-0 shadow-sm">
+  <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+    <h6 class="fw-bold mb-0">
+      <i class="bi bi-table text-primary me-1"></i>
+      جدول مقایسهٔ شاخص‌های آرامش و ریسک
+    </h6>
+    <span class="badge bg-light text-dark border">{{ rows|length }} مسیر ثبت‌شده</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light small">
+        <tr>
+          <th>نام مسیر</th>
+          <th class="text-center">امتیاز آرامش</th>
+          <th class="text-center">هواشناسی ۳۰ روزه</th>
+          <th class="text-center">احتمال کسری</th>
+          <th class="text-center">ماه رسیدن به هدف</th>
+          <th>موجودی پایان دوره (اسمی / واقعی)</th>
+          <th>هزینهٔ کل مسیر</th>
+          <th class="text-center">منبع دقت پیش‌بینی</th>
+          <th class="text-end">اقدام‌ها</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        {% with meta=r.result.weather_30d|weather_meta calm_cls=r.result.calm_score|calm_color %}
+        <tr class="{% if r.scenario.is_selected %}table-primary-subtle{% endif %}">
+          <td>
+            <div class="d-flex align-items-start gap-2">
+              <span class="rounded-circle mt-1 flex-shrink-0" style="width:10px;height:10px;background:{{ r.color }};"></span>
+              <div>
+                <a href="{% url 'accounts:scenario_detail' r.scenario.pk %}" class="fw-bold text-decoration-none text-dark">
+                  {{ r.scenario.title }}
+                </a>
+                <div class="d-flex flex-wrap gap-1 mt-1">
+                  {% if r.scenario.is_baseline %}
+                  <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle">مسیر پایه</span>
+                  {% endif %}
+                  {% if r.scenario.is_selected %}
+                  <span class="badge bg-primary"><i class="bi bi-check2-circle me-1"></i>منتخب</span>
+                  {% endif %}
+                  {% if r.actions_count %}
+                  <span class="badge bg-info-subtle text-info border border-info-subtle">{{ r.actions_count }} اقدام</span>
+                  {% endif %}
+                  {% if r.events_count %}
+                  <span class="badge bg-danger-subtle text-danger border border-danger-subtle">{{ r.events_count }} ضربه</span>
+                  {% endif %}
+                </div>
+                {% if r.scenario.goal %}
+                <div class="small text-muted mt-1">
+                  <i class="bi bi-bullseye me-1"></i>هدف: {{ r.scenario.goal.title }}
+                </div>
+                {% endif %}
+              </div>
+            </div>
+          </td>
+
+          <td class="text-center" style="min-width:150px;">
+            <span class="badge bg-{{ calm_cls }} fs-6 px-3 py-2">{{ r.result.calm_score }} / 100</span>
+            <div class="small text-muted mt-1" style="font-size: 0.72rem;">
+              کسری: {{ r.calm_no_shortfall }}/45 · اضطراری: {{ r.calm_emergency }}/35 · قسط: {{ r.calm_debt }}/20
+            </div>
+          </td>
+
+          <td class="text-center">
+            <span class="badge {{ meta.badge_class }} px-2 py-1">
+              <i class="bi {{ meta.icon }} me-1"></i>{{ meta.label }}
+            </span>
+          </td>
+
+          <td class="text-center fw-semibold {% if r.shortfall_pct >= 20 %}text-danger{% elif r.shortfall_pct > 0 %}text-warning{% else %}text-success{% endif %}">
+            {{ r.shortfall_pct }}٪
+          </td>
+
+          <td class="text-center">
+            {% if r.scenario.goal %}
+              {% if r.result.goal_reached_month %}
+              <span class="badge bg-success-subtle text-success border border-success-subtle">
+                ماه {{ r.result.goal_reached_month }}
+              </span>
+              {% else %}
+              <span class="text-muted small">فراتر از افق {{ r.result.horizon_months }} ماه</span>
+              {% endif %}
+            {% else %}
+              <span class="text-muted small">—</span>
+            {% endif %}
+          </td>
+
+          <td>
+            <div class="fw-semibold" dir="ltr" style="text-align:right;">{{ r.end_p50|toman }}</div>
+            <div class="small text-warning-emphasis" dir="ltr" style="text-align:right;">
+              واقعی ({{ r.scenario.annual_inflation_rate }}٪ تورم): {{ r.result.real_end_balance|toman }}
+            </div>
+          </td>
+
+          <td class="small">
+            {% if r.result.total_cost %}
+            <span class="text-danger fw-semibold">{{ r.result.total_cost|toman }}</span>
+            {% else %}
+            <span class="text-muted">۰ تومان</span>
+            {% endif %}
+          </td>
+
+          <td class="text-center" style="min-width:140px;">
+            <div class="progress" style="height: 6px;">
+              <div class="progress-bar bg-primary" style="width: {{ r.own_pct }}%"></div>
+              <div class="progress-bar bg-secondary bg-opacity-50" style="width: {{ r.peer_pct }}%"></div>
+            </div>
+            <div class="small text-muted mt-1" style="font-size: 0.72rem;">
+              {{ r.own_pct }}٪ دادهٔ شما ({{ r.result.months_of_data }} ماه) · {{ r.peer_pct }}٪ افراد مشابه ({{ r.result.peer_sample_size }})
+            </div>
+          </td>
+
+          <td class="text-end text-nowrap">
+            <a href="{% url 'accounts:scenario_detail' r.scenario.pk %}" class="btn btn-sm btn-outline-primary" title="کارگاه جزئیات">
+              <i class="bi bi-sliders"></i> کارگاه
+            </a>
+            {% if not r.scenario.is_selected %}
+            <form method="post" action="{% url 'accounts:scenario_select' r.scenario.pk %}" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-success" title="انتخاب به عنوان مسیر اصلی">
+                <i class="bi bi-check2"></i>
+              </button>
+            </form>
+            {% endif %}
+            <form method="post" action="{% url 'accounts:scenario_clone' r.scenario.pk %}" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="کپی کردن مسیر">
+                <i class="bi bi-copy"></i>
+              </button>
+            </form>
+            <a href="{% url 'accounts:scenario_edit' r.scenario.pk %}" class="btn btn-sm btn-outline-secondary" title="ویرایش">
+              <i class="bi bi-pencil"></i>
+            </a>
+            {% if not r.scenario.is_baseline %}
+            <form
+              method="post"
+              action="{% url 'accounts:scenario_delete' r.scenario.pk %}"
+              class="d-inline js-confirm-delete"
+              data-title="حذف جهان موازی"
+              data-text="آیا از حذف مسیر «{{ r.scenario.title }}» و تمام اقدام‌ها و ضربه‌های آن مطمئن هستید؟"
+              data-confirm-text="بله، حذف شود"
+            >
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-danger" title="حذف">
+                <i class="bi bi-trash"></i>
+              </button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endwith %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{ chart_payload|json_script:"scenarios-chart-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const payloadEl = document.getElementById("scenarios-chart-data");
+  const canvas = document.getElementById("scenariosCompareChart");
+  if (!payloadEl || !canvas || typeof Chart === "undefined") return;
+
+  const payload = JSON.parse(payloadEl.textContent);
+  const toggles = Array.from(document.querySelectorAll(".js-scenario-toggle"));
+  const inflationSwitch = document.getElementById("toggleInflationMirror");
+  const bandSwitch = document.getElementById("toggleUncertaintyBand");
+  const inflationBanner = document.getElementById("inflationBanner");
+
+  function hexToRgba(hex, alpha) {
+    const clean = hex.replace("#", "");
+    const r = parseInt(clean.substring(0, 2), 16);
+    const g = parseInt(clean.substring(2, 4), 16);
+    const b = parseInt(clean.substring(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function buildDatasets() {
+    const selectedIds = new Set(toggles.filter(cb => cb.checked).map(cb => Number(cb.value)));
+    const useInflation = inflationSwitch.checked;
+    const showBand = bandSwitch.checked;
+    const datasets = [];
+
+    payload.series.forEach(s => {
+      if (!selectedIds.has(s.id)) return;
+
+      if (showBand && !useInflation) {
+        datasets.push({
+          label: `${s.title} (خوش‌بینانه p90)`,
+          data: s.p90,
+          borderColor: hexToRgba(s.color, 0.25),
+          backgroundColor: hexToRgba(s.color, 0.08),
+          borderWidth: 1,
+          borderDash: [4, 4],
+          pointRadius: 0,
+          fill: false,
+          tension: 0.3,
+        });
+        datasets.push({
+          label: `${s.title} (بدبینانه p10)`,
+          data: s.p10,
+          borderColor: hexToRgba(s.color, 0.25),
+          backgroundColor: hexToRgba(s.color, 0.12),
+          borderWidth: 1,
+          borderDash: [4, 4],
+          pointRadius: 0,
+          fill: "-1",
+          tension: 0.3,
+        });
+      }
+
+      datasets.push({
+        label: useInflation ? `${s.title} (قدرت خرید واقعی)` : s.title,
+        data: useInflation ? s.real_p50 : s.p50,
+        borderColor: s.color,
+        backgroundColor: hexToRgba(s.color, 0.15),
+        borderWidth: s.is_baseline ? 2.5 : 3,
+        borderDash: s.is_baseline ? [6, 4] : [],
+        pointRadius: 3,
+        pointHoverRadius: 5,
+        fill: false,
+        tension: 0.3,
+      });
+    });
+
+    return datasets;
+  }
+
+  const chart = new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: payload.labels,
+      datasets: buildDatasets(),
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: {
+            font: { family: "Vazirmatn, sans-serif" },
+            filter: item => !item.text.includes("p90") && !item.text.includes("p10"),
+          },
+        },
+        tooltip: {
+          rtl: true,
+          titleFont: { family: "Vazirmatn, sans-serif" },
+          bodyFont: { family: "Vazirmatn, sans-serif" },
+          callbacks: {
+            label: ctx => `${ctx.dataset.label}: ${Number(ctx.parsed.y).toLocaleString("fa-IR")} تومان`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          ticks: { font: { family: "Vazirmatn, sans-serif" } },
+        },
+        y: {
+          ticks: {
+            font: { family: "Vazirmatn, sans-serif" },
+            callback: val => Number(val).toLocaleString("fa-IR") + " ت",
+          },
+        },
+      },
+    },
+  });
+
+  function refreshChart() {
+    inflationBanner.classList.toggle("d-none", !inflationSwitch.checked);
+    bandSwitch.disabled = inflationSwitch.checked;
+    chart.data.datasets = buildDatasets();
+    chart.update();
+  }
+
+  toggles.forEach(cb => {
+    cb.addEventListener("change", () => {
+      const checked = toggles.filter(el => el.checked);
+      if (checked.length > 4) {
+        cb.checked = false;
+        if (typeof Swal !== "undefined") {
+          Swal.fire({
+            icon: "info",
+            title: "حداکثر ۴ مسیر",
+            text: "برای خوانایی نمودار، حداکثر ۴ جهان موازی را هم‌زمان انتخاب کنید.",
+            confirmButtonText: "متوجه شدم",
+          });
+        }
+        return;
+      }
+      refreshChart();
+    });
+  });
+
+  inflationSwitch.addEventListener("change", refreshChart);
+  bandSwitch.addEventListener("change", refreshChart);
+})();
+</script>
+{% endblock %}
