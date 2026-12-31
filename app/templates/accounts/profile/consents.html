@@ -1,0 +1,96 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}رضایت‌ها و حریم خصوصی — همزاد{% endblock %}
+{% block page_title %}پروفایل کاربری و حریم خصوصی{% endblock %}
+
+{% block content %}
+<div class="glass-card p-3 p-md-4">
+  {% include "accounts/profile/_tabs.html" %}
+
+  <p class="small text-teal-muted mb-4">
+    در همزاد هیچ داده‌ای بدون رضایت فعال شما خوانده یا پردازش نمی‌شود و هر زمان می‌توانید هر دسترسی را با یک کلیک لغو کنید.
+  </p>
+
+  <div class="row g-3 mb-5">
+    {% for card in consent_cards %}
+    <div class="col-md-6">
+      <div class="p-4 rounded-4 border border-glass h-100 d-flex flex-column justify-content-between"
+           style="background: rgba(4, 20, 33, 0.55);">
+        <div>
+          <div class="d-flex align-items-center justify-content-between mb-2">
+            <h3 class="h6 fw-bold text-white mb-0">
+              <i class="bi {{ card.icon }} text-accent me-2"></i>{{ card.title }}
+            </h3>
+            {% if card.active_obj %}
+              <span class="badge bg-success-subtle text-success border border-success-subtle">فعال</span>
+            {% else %}
+              <span class="badge bg-secondary-subtle text-secondary border border-glass">غیرفعال</span>
+            {% endif %}
+          </div>
+          <p class="small text-teal-muted mb-3">{{ card.desc }}</p>
+        </div>
+
+        <div class="d-flex align-items-center justify-content-between pt-2 border-top border-glass">
+          {% if card.active_obj %}
+            <span class="x-small text-teal-muted">
+              اعطاشده در: {{ card.active_obj.granted_at|jdatetime }}
+            </span>
+            <button type="button"
+                    class="btn btn-sm btn-outline-danger js-confirm-delete"
+                    data-url="{% url 'accounts:consent_revoke' pk=card.active_obj.pk %}"
+                    data-title="لغو رضایت «{{ card.label }}»؟"
+                    data-text="پس از لغو، همزاد دیگر از این منبع داده جدیدی نمی‌خواند."
+                    data-confirm-text="بله، لغو شود">
+              <i class="bi bi-x-circle me-1"></i>لغو رضایت
+            </button>
+          {% else %}
+            <span class="x-small text-teal-muted">در حال حاضر غیرفعال</span>
+            <form method="post" action="{% url 'accounts:consent_grant' kind=card.kind %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-accent">
+                <i class="bi bi-check-circle me-1"></i>اعطای رضایت
+              </button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <h3 class="h6 fw-bold text-white mb-3">تاریخچهٔ زمانی رضایت‌ها</h3>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle small mb-0">
+      <thead>
+        <tr class="text-teal-muted">
+          <th>نوع دسترسی</th>
+          <th>وضعیت</th>
+          <th>زمان اعطا</th>
+          <th>زمان لغو</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in consent_history %}
+        <tr>
+          <td class="fw-semibold">{{ c.get_kind_display }}</td>
+          <td>
+            {% if c.is_active %}
+              <span class="badge bg-success-subtle text-success">فعال</span>
+            {% else %}
+              <span class="badge bg-danger-subtle text-danger">لغوشده</span>
+            {% endif %}
+          </td>
+          <td dir="ltr" class="text-end">{{ c.granted_at|jdatetime }}</td>
+          <td dir="ltr" class="text-end">{{ c.revoked_at|jdatetime }}</td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="4" class="text-center text-teal-muted py-4">هنوز سابقهٔ رضایتی ثبت نشده است.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

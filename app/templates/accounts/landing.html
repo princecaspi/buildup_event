@@ -1,0 +1,150 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}همزاد — قبل از اینکه تصمیم بگیری، آینده‌اش را زندگی کن{% endblock %}
+
+{% block content %}
+<div class="container py-4 py-lg-5">
+  {% if not user.is_authenticated %}
+  <header class="d-flex align-items-center justify-content-between mb-5">
+    <div class="d-flex align-items-center gap-2">
+      <div class="hamzad-logo-mark"><i class="bi bi-layers-half"></i></div>
+      <span class="fw-bold fs-4 text-white">همزاد</span>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <a href="{% url 'accounts:start' %}" class="btn btn-glass btn-sm px-3">ورود / ثبت‌نام</a>
+    </div>
+  </header>
+  {% endif %}
+
+  <!-- بخش قهرمان -->
+  <section class="glass-card p-4 p-lg-5 mb-5 position-relative overflow-hidden">
+    <div class="row align-items-center g-4">
+      <div class="col-lg-7">
+        <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill mb-3">
+          <i class="bi bi-stars me-1"></i> نسخهٔ دیجیتال زندگی مالی شما
+        </span>
+        <h1 class="display-6 fw-bold text-white lh-base mb-3">
+          قبل از اینکه تصمیم بگیری،<br>
+          <span class="text-accent">آینده‌اش را زندگی کن.</span>
+        </h1>
+        <p class="lead text-teal-muted mb-4">
+          همزاد خرج و درآمدت را می‌بیند، رفتار مالی‌ات را یاد می‌گیرد و پیش از گرفتن وام، سپرده، بیمه یا هر خرید بزرگ،
+          چند آیندهٔ موازی را کنار هم با امتیاز آرامش و اثر تورم نشان می‌دهد.
+        </p>
+
+        <div class="d-flex flex-wrap gap-3">
+          {% if user.is_authenticated %}
+            <a href="{% url 'accounts:dashboard' %}" class="btn btn-accent btn-lg px-4">
+              <i class="bi bi-grid-1x2-fill me-2"></i>ورود به داشبورد من
+            </a>
+          {% else %}
+            <a href="{% url 'accounts:start' %}" class="btn btn-accent btn-lg px-4">
+              <i class="bi bi-phone me-2"></i>ورود / ثبت‌نام با موبایل
+            </a>
+            {% if sara_available %}
+            <form method="post" action="{% url 'accounts:demo_sara_login' %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-glass btn-lg px-4">
+                <i class="bi bi-play-circle-fill text-accent me-2"></i>ورود یک‌کلیک به دموی سارا
+              </button>
+            </form>
+            {% endif %}
+          {% endif %}
+        </div>
+
+        {% if sara_available and not user.is_authenticated %}
+        <div class="small text-teal-muted mt-3">
+          <i class="bi bi-info-circle me-1"></i>
+          دموی آمادهٔ «سارا» شامل ۳ ماه تراکنش، بودجه، اقساط، هدف خرید خودرو و کارنامهٔ دقت همزاد است.
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="col-lg-5">
+        <div class="p-4 rounded-4 border border-glass" style="background: rgba(4, 20, 33, 0.72);">
+          <div class="d-flex align-items-center justify-content-between mb-3">
+            <span class="small text-teal-muted">پیش‌نمایش هواشناسی مالی</span>
+            <span class="badge bg-success-subtle text-success"><i class="bi bi-sun-fill me-1"></i>آفتابی</span>
+          </div>
+          <div class="mb-3">
+            <div class="small text-teal-muted">امتیاز آرامش مسیر پیشنهادی</div>
+            <div class="d-flex align-items-baseline gap-2">
+              <span class="display-5 fw-bold text-accent">84</span>
+              <span class="text-teal-muted">از ۱۰۰</span>
+            </div>
+            <div class="progress mt-2" style="height: 8px; background: rgba(255,255,255,0.08);">
+              <div class="progress-bar bg-success" style="width: 84%;"></div>
+            </div>
+          </div>
+          <div class="p-3 rounded-3 border border-glass small" style="background: rgba(220, 53, 69, 0.1);">
+            <i class="bi bi-x-circle-fill text-danger me-1"></i>
+            <strong>پیشنهادی که «نه» می‌گوید:</strong>
+            وام فوری ۲۳٪ باعث کسری در ماه ۳ و ۴ می‌شود؛ مسیر سپرده + وام کم‌بهره ۴۲ میلیون تومان به‌صرفه‌تر است.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- چهار کار اصلی همزاد -->
+  <section class="mb-5">
+    <h2 class="h4 fw-bold text-white mb-4">همزاد چهار کار می‌کند</h2>
+    <div class="row g-3">
+      <div class="col-md-6 col-lg-3">
+        <div class="glass-card p-4 h-100">
+          <div class="fs-3 text-accent mb-2"><i class="bi bi-eye-fill"></i></div>
+          <h3 class="h6 fw-bold text-white">۱. می‌بیند</h3>
+          <p class="small text-teal-muted mb-0">تراکنش‌ها را از API بانک، پیامک، فایل صورت‌حساب یا ثبت دستی جمع می‌کند و تکراری‌ها را ادغام می‌کند.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="glass-card p-4 h-100">
+          <div class="fs-3 text-accent mb-2"><i class="bi bi-cpu-fill"></i></div>
+          <h3 class="h6 fw-bold text-white">۲. می‌فهمد</h3>
+          <p class="small text-teal-muted mb-0">خرج‌ها را دسته‌بندی می‌کند، از پاسخ‌هایت یاد می‌گیرد و اقساط، اجاره و نشت عادت‌ها را کشف می‌کند.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="glass-card p-4 h-100">
+          <div class="fs-3 text-accent mb-2"><i class="bi bi-diagram-3-fill"></i></div>
+          <h3 class="h6 fw-bold text-white">۳. آینده می‌سازد</h3>
+          <p class="small text-teal-muted mb-0">برای هر تصمیم یک جهان موازی جدا با اثر تورم و آزمون ضربهٔ زندگی (بیکاری، بیماری) شبیه‌سازی می‌کند.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="glass-card p-4 h-100">
+          <div class="fs-3 text-accent mb-2"><i class="bi bi-compass-fill"></i></div>
+          <h3 class="h6 fw-bold text-white">۴. راهنمایی می‌کند</h3>
+          <p class="small text-teal-muted mb-0">گزینهٔ مناسب بانک، بورس و بیمه را با دلیل عددی پیشنهاد می‌دهد و هرجا به ضررت باشد صریح «نه» می‌گوید.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- خلاقیت‌های کلیدی -->
+  <section class="mb-4">
+    <h2 class="h4 fw-bold text-white mb-4">خلاقیت‌های متمایز</h2>
+    <div class="row g-3">
+      <div class="col-md-4">
+        <div class="glass-card p-4 h-100">
+          <h3 class="h6 fw-bold text-white"><i class="bi bi-git text-accent me-2"></i>جهان‌های موازی و آینهٔ تورم</h3>
+          <p class="small text-teal-muted mb-0">مقایسهٔ هم‌زمان مسیرها هم به ریال اسمی و هم به قدرت خرید واقعی، همراه با تشخیص پول خوابیده.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="glass-card p-4 h-100">
+          <h3 class="h6 fw-bold text-white"><i class="bi bi-bag-check text-accent me-2"></i>خرید پیش از خرید + پارک ۴۸ ساعته</h3>
+          <p class="small text-teal-muted mb-0">پیش از خرید گوشی یا کالا اثرش روی هدف‌ها را ببین و اگر مردد بودی ۴۸ ساعت پارکش کن.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="glass-card p-4 h-100">
+          <h3 class="h6 fw-bold text-white"><i class="bi bi-bullseye text-accent me-2"></i>کارنامهٔ شفاف دقت همزاد</h3>
+          <p class="small text-teal-muted mb-0">پایان هر ماه جلالی پیش‌بینی همزاد را در برابر واقعیت ببین؛ با رضایت قابل‌لغو و بدون ذخیرهٔ رمز.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}

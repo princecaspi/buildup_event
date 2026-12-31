@@ -1,0 +1,46 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}{% if is_edit %}ویرایش قانون پذیرنده{% else %}افزودن قانون پذیرنده{% endif %} — همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش قانون «{{ rule.keyword }}»{% else %}افزودن قانون پذیرنده جدید{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-7">
+    <div class="glass-card p-4 p-md-5">
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors|join:" " }}</div>
+        {% endif %}
+
+        <div class="row g-3 mb-4">
+          <div class="col-12">
+            <label class="form-label small text-teal-muted">{{ form.keyword.label }}</label>
+            {{ form.keyword }}
+            <div class="x-small text-teal-muted mt-1">
+              حروف عربی (ي/ك) و فاصله‌های اضافی به صورت خودکار یکدست می‌شوند.
+            </div>
+            {% if form.keyword.errors %}<div class="text-danger x-small mt-1">{{ form.keyword.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.direction.label }}</label>
+            {{ form.direction }}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.category.label }}</label>
+            {{ form.category }}
+            {% if form.category.errors %}<div class="text-danger x-small mt-1">{{ form.category.errors|join:" " }}</div>{% endif %}
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between">
+          <a href="{% url 'accounts:rule_list' %}" class="btn btn-glass px-4">بازگشت</a>
+          <button type="submit" class="btn btn-accent px-4">
+            <i class="bi bi-check2-circle me-1"></i>{% if is_edit %}ذخیره تغییرات{% else %}ثبت قانون{% endif %}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,139 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}دسته‌بندی‌ها — همزاد{% endblock %}
+{% block page_title %}مدیریت دسته‌بندی‌های خرج و درآمد{% endblock %}
+
+{% block content %}
+<div class="glass-card p-3 p-md-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4 pb-3 border-bottom border-glass">
+    <ul class="nav nav-pills gap-2">
+      <li class="nav-item">
+        <a class="nav-link {% if active_tab == 'out' %}active bg-danger text-white fw-bold{% else %}text-white btn-glass{% endif %}"
+           href="?tab=out">
+          <i class="bi bi-arrow-up-right-circle me-1"></i>هزینه‌ها ({{ out_categories|length }})
+        </a>
+      </li>
+      <li class="nav-item">
+        <a class="nav-link {% if active_tab == 'in' %}active bg-success text-dark fw-bold{% else %}text-white btn-glass{% endif %}"
+           href="?tab=in">
+          <i class="bi bi-arrow-down-left-circle me-1"></i>درآمدها ({{ in_categories|length }})
+        </a>
+      </li>
+    </ul>
+
+    <a href="{% url 'accounts:category_create' %}?direction={{ active_tab }}" class="btn btn-accent">
+      <i class="bi bi-plus-lg me-1"></i>افزودن دسته‌بندی جدید
+    </a>
+  </div>
+
+  {% if active_tab == 'out' %}
+    {% with items=out_categories %}
+      <div class="row g-3">
+        {% for cat in items %}
+        <div class="col-md-6 col-xl-4">
+          <div class="p-3 rounded-4 border border-glass h-100 d-flex flex-column justify-content-between"
+               style="background: rgba(4, 20, 33, 0.55);">
+            <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+              <div class="d-flex align-items-center gap-2">
+                <div class="rounded-3 text-accent"
+                     style="width:40px;height:40px;background:rgba(136,195,74,0.12);display:grid;place-items:center;">
+                  <i class="bi {{ cat.icon|default:'bi-tag' }} fs-5"></i>
+                </div>
+                <div>
+                  <div class="fw-bold text-white">{{ cat.name }}</div>
+                  <div class="x-small text-teal-muted">
+                    {% if cat.parent %}
+                      زیرمجموعهٔ: <span class="text-white">{{ cat.parent.name }}</span>
+                    {% else %}
+                      دستهٔ اصلی
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
+              {% if cat.is_essential %}
+                <span class="badge bg-info-subtle text-info border border-info-subtle">ضروری</span>
+              {% else %}
+                <span class="badge bg-warning-subtle text-warning border border-warning-subtle">غیرضروری</span>
+              {% endif %}
+            </div>
+
+            <div class="d-flex align-items-center justify-content-between pt-2 border-top border-glass">
+              <span class="x-small text-teal-muted">
+                {{ cat.user_tx_count }} تراکنش • {{ cat.user_rule_count }} قانون
+              </span>
+              <div class="d-flex gap-1">
+                <a href="{% url 'accounts:category_edit' pk=cat.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+                  <i class="bi bi-pencil"></i>
+                </a>
+                <button type="button"
+                        class="btn btn-sm btn-outline-danger js-confirm-delete"
+                        data-url="{% url 'accounts:category_delete' pk=cat.pk %}"
+                        data-title="حذف دسته‌بندی «{{ cat.name }}»؟"
+                        data-text="تراکنش‌های این دسته بدون دسته می‌شوند و {{ cat.user_rule_count }} قانون و {{ cat.user_budget_count }} بودجهٔ متصل به آن حذف خواهد شد."
+                        title="حذف">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        {% empty %}
+        <div class="col-12 text-center text-teal-muted py-4">دسته‌بندی هزینه‌ای ثبت نشده است.</div>
+        {% endfor %}
+      </div>
+    {% endwith %}
+  {% else %}
+    {% with items=in_categories %}
+      <div class="row g-3">
+        {% for cat in items %}
+        <div class="col-md-6 col-xl-4">
+          <div class="p-3 rounded-4 border border-glass h-100 d-flex flex-column justify-content-between"
+               style="background: rgba(4, 20, 33, 0.55);">
+            <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+              <div class="d-flex align-items-center gap-2">
+                <div class="rounded-3 text-success"
+                     style="width:40px;height:40px;background:rgba(25,135,84,0.16);display:grid;place-items:center;">
+                  <i class="bi {{ cat.icon|default:'bi-cash-stack' }} fs-5"></i>
+                </div>
+                <div>
+                  <div class="fw-bold text-white">{{ cat.name }}</div>
+                  <div class="x-small text-teal-muted">
+                    {% if cat.parent %}زیرمجموعهٔ: {{ cat.parent.name }}{% else %}دستهٔ اصلی{% endif %}
+                  </div>
+                </div>
+              </div>
+              {% if cat.is_essential %}
+                <span class="badge bg-success-subtle text-success border border-success-subtle">درآمد پایدار</span>
+              {% else %}
+                <span class="badge bg-secondary-subtle text-secondary border border-glass">جانبی</span>
+              {% endif %}
+            </div>
+
+            <div class="d-flex align-items-center justify-content-between pt-2 border-top border-glass">
+              <span class="x-small text-teal-muted">
+                {{ cat.user_tx_count }} تراکنش • {{ cat.user_rule_count }} قانون
+              </span>
+              <div class="d-flex gap-1">
+                <a href="{% url 'accounts:category_edit' pk=cat.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+                  <i class="bi bi-pencil"></i>
+                </a>
+                <button type="button"
+                        class="btn btn-sm btn-outline-danger js-confirm-delete"
+                        data-url="{% url 'accounts:category_delete' pk=cat.pk %}"
+                        data-title="حذف دسته‌بندی «{{ cat.name }}»؟"
+                        data-text="تراکنش‌های این دسته بدون دسته می‌شوند و {{ cat.user_rule_count }} قانون متصل به آن حذف خواهد شد."
+                        title="حذف">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        {% empty %}
+        <div class="col-12 text-center text-teal-muted py-4">دسته‌بندی درآمدی ثبت نشده است.</div>
+        {% endfor %}
+      </div>
+    {% endwith %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,70 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}پروفایل مالی — همزاد{% endblock %}
+{% block page_title %}پروفایل کاربری و حریم خصوصی{% endblock %}
+
+{% block content %}
+<div class="glass-card p-3 p-md-4">
+  {% include "accounts/profile/_tabs.html" %}
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <div class="row g-3 mb-4">
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.marital_status.label }}</label>
+        {{ form.marital_status }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.dependents.label }}</label>
+        {{ form.dependents }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.housing.label }}</label>
+        {{ form.housing }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.city_tier.label }}</label>
+        {{ form.city_tier }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.employment.label }}</label>
+        {{ form.employment }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.emergency_months_target.label }}</label>
+        {{ form.emergency_months_target }}
+      </div>
+      <div class="col-md-6">
+        <label class="form-label small text-teal-muted">{{ form.monthly_income.label }}</label>
+        {{ form.monthly_income }}
+        {% if form.monthly_income.errors %}<div class="text-danger x-small mt-1">{{ form.monthly_income.errors|join:" " }}</div>{% endif %}
+      </div>
+    </div>
+
+    <div class="mb-4">
+      <label class="form-label small text-teal-muted d-block mb-2">سطح ریسک‌پذیری</label>
+      <div class="row g-2">
+        {% for radio in form.risk_level %}
+        <div class="col-6 col-sm">
+          <label class="d-block text-center p-2 rounded-3 border border-glass small h-100"
+                 style="cursor: pointer; background: rgba(4, 20, 33, 0.55);">
+            {{ radio.tag }}
+            <div class="mt-1 text-white">{{ radio.choice_label }}</div>
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <a href="{% url 'accounts:onboarding_step' step=1 %}" class="btn btn-glass btn-sm">
+        <i class="bi bi-arrow-repeat me-1"></i>اجرای مجدد ویزارد شروع کار
+      </a>
+      <button type="submit" class="btn btn-accent px-4">
+        <i class="bi bi-check2-circle me-1"></i>ذخیره پروفایل مالی
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}
