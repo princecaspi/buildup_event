@@ -1,0 +1,240 @@
+:root {
+  --hz-bg: #041421;
+  --hz-bg-elevated: #042630;
+  --hz-glass: rgba(7, 45, 57, 0.72);
+  --hz-glass-hover: rgba(12, 62, 77, 0.85);
+  --hz-border: rgba(134, 185, 176, 0.18);
+  --hz-accent: #88c34a;
+  --hz-accent-hover: #9bd65c;
+  --hz-teal-muted: #86b9b0;
+  --hz-text: #eef6f7;
+  --hz-text-muted: #9eb9be;
+  --hz-sidebar-w: 268px;
+}
+
+* {
+  font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+}
+
+body.hamzad-body {
+  background: radial-gradient(circle at top left, #083442 0%, var(--hz-bg) 55%, #020c14 100%);
+  color: var(--hz-text);
+  min-height: 100vh;
+}
+
+.text-accent { color: var(--hz-accent) !important; }
+.text-teal-muted { color: var(--hz-teal-muted) !important; }
+.x-small { font-size: 0.75rem; }
+.border-glass { border-color: var(--hz-border) !important; }
+
+.hamzad-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.hamzad-sidebar {
+  width: var(--hz-sidebar-w);
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  background: rgba(4, 24, 35, 0.9);
+  backdrop-filter: blur(18px);
+  border-left: 1px solid var(--hz-border);
+}
+
+.hamzad-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1.15rem 1.25rem;
+  border-bottom: 1px solid var(--hz-border);
+}
+
+.hamzad-logo-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--hz-accent), #4c9a6e);
+  color: #041421;
+  display: grid;
+  place-items: center;
+  font-size: 1.3rem;
+}
+
+.nav-section-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--hz-teal-muted);
+  opacity: 0.75;
+  padding: 0.4rem 0.85rem;
+}
+
+.hamzad-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 12px;
+  color: #cde0e3;
+  text-decoration: none;
+  font-size: 0.9rem;
+  transition: all 0.18s ease;
+  margin-bottom: 2px;
+}
+
+.hamzad-nav-link:hover {
+  background: rgba(134, 185, 176, 0.12);
+  color: #fff;
+}
+
+.hamzad-nav-link.active {
+  background: rgba(136, 195, 74, 0.16);
+  color: var(--hz-accent);
+  font-weight: 600;
+  border: 1px solid rgba(136, 195, 74, 0.28);
+}
+
+.hamzad-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 4.5rem;
+}
+
+@media (min-width: 992px) {
+  .hamzad-main {
+    padding-bottom: 0;
+  }
+}
+
+.hamzad-topbar {
+  height: 64px;
+  position: sticky;
+  top: 0;
+  z-index: 1020;
+  background: rgba(4, 20, 33, 0.82);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--hz-border);
+}
+
+.hamzad-offcanvas {
+  background: var(--hz-bg-elevated);
+  color: var(--hz-text);
+  border-left: 1px solid var(--hz-border);
+}
+
+.hamzad-bottom-nav {
+  position: fixed;
+  bottom: 0;
+  right: 0;
+  left: 0;
+  height: 64px;
+  z-index: 1030;
+  background: rgba(4, 24, 35, 0.94);
+  backdrop-filter: blur(16px);
+  border-top: 1px solid var(--hz-border);
+}
+
+.hamzad-bottom-nav a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-decoration: none;
+  color: var(--hz-text-muted);
+  font-size: 0.72rem;
+}
+
+.hamzad-bottom-nav a i {
+  font-size: 1.2rem;
+}
+
+.hamzad-bottom-nav a.active {
+  color: var(--hz-accent);
+  font-weight: 600;
+}
+
+.glass-card {
+  background: var(--hz-glass);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--hz-border);
+  border-radius: 18px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.btn-accent {
+  background: var(--hz-accent);
+  color: #041421;
+  border: none;
+  font-weight: 700;
+}
+
+.btn-accent:hover {
+  background: var(--hz-accent-hover);
+  color: #041421;
+}
+
+.btn-glass {
+  background: rgba(134, 185, 176, 0.12);
+  border: 1px solid var(--hz-border);
+  color: var(--hz-text);
+}
+
+.btn-glass:hover {
+  background: rgba(134, 185, 176, 0.22);
+  color: #fff;
+}
+
+.form-control,
+.form-select {
+  background-color: rgba(4, 20, 33, 0.75);
+  border: 1px solid var(--hz-border);
+  color: var(--hz-text);
+  border-radius: 12px;
+}
+
+.form-control:focus,
+.form-select:focus {
+  background-color: rgba(4, 20, 33, 0.95);
+  border-color: var(--hz-accent);
+  color: #fff;
+  box-shadow: 0 0 0 0.2rem rgba(136, 195, 74, 0.2);
+}
+
+.form-control::placeholder {
+  color: var(--hz-text-muted);
+  opacity: 0.75;
+}
+
+.form-select option {
+  background-color: #042630;
+  color: #eef6f7;
+}
+
+.table {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--hz-text);
+  --bs-table-border-color: var(--hz-border);
+  --bs-table-hover-bg: rgba(134, 185, 176, 0.08);
+  --bs-table-hover-color: #fff;
+}
+
+.modal-content {
+  background: var(--hz-bg-elevated);
+  border: 1px solid var(--hz-border);
+  border-radius: 18px;
+  color: var(--hz-text);
+}
+
+.swal2-popup {
+  background: #062833 !important;
+  color: #eef6f7 !important;
+  border: 1px solid var(--hz-border);
+  border-radius: 18px !important;
+}
+
+jdp-container {
+  font-family: 'Vazirmatn', sans-serif !important;
+}
