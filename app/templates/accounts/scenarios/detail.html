@@ -1,0 +1,563 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}{{ scenario.title }} | کارگاه جهان موازی{% endblock %}
+{% block page_title %}کارگاه جهان موازی{% endblock %}
+
+{% block content %}
+{% with meta=result.weather_30d|weather_meta calm_cls=result.calm_score|calm_color %}
+
+<!-- نوار عنوان و کنترل‌های اصلی -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h4 class="fw-bold mb-0">{{ scenario.title }}</h4>
+      {% if scenario.is_baseline %}
+      <span class="badge bg-secondary-subtle text-secondary border">مسیر پایه</span>
+      {% endif %}
+      {% if scenario.is_selected %}
+      <span class="badge bg-primary"><i class="bi bi-check2-circle me-1"></i>مسیر منتخب</span>
+      {% endif %}
+    </div>
+    <div class="small text-muted mt-1">
+      {% if scenario.goal %}هدف متصل: <strong>{{ scenario.goal.title }}</strong> · {% endif %}
+      تورم مفروض: <strong>{{ scenario.annual_inflation_rate }}٪</strong> ·
+      افق شبیه‌سازی: <strong>{{ result.horizon_months }} ماه</strong> ({{ result.runs }} اجرا)
+    </div>
+  </div>
+
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <form method="post" action="{% url 'accounts:scenario_rerun' scenario.pk %}" class="d-inline-flex align-items-center gap-1">
+      {% csrf_token %}
+      <select name="horizon_months" class="form-select form-select-sm" style="width:auto;">
+        <option value="12" {% if result.horizon_months == 12 %}selected{% endif %}>افق ۱۲ ماهه</option>
+        <option value="24" {% if result.horizon_months == 24 %}selected{% endif %}>افق ۲۴ ماهه</option>
+        <option value="36" {% if result.horizon_months == 36 %}selected{% endif %}>افق ۳۶ ماهه</option>
+      </select>
+      <button type="submit" class="btn btn-sm btn-primary text-nowrap">
+        <i class="bi bi-arrow-repeat me-1"></i>شبیه‌سازی مجدد
+      </button>
+    </form>
+
+    {% if not scenario.is_selected %}
+    <form method="post" action="{% url 'accounts:scenario_select' scenario.pk %}" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <button type="submit" class="btn btn-sm btn-outline-success">
+        <i class="bi bi-check2 me-1"></i>انتخاب مسیر
+      </button>
+    </form>
+    {% endif %}
+
+    <a href="{% url 'accounts:scenario_edit' scenario.pk %}" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-pencil me-1"></i>ویرایش
+    </a>
+    <form method="post" action="{% url 'accounts:scenario_clone' scenario.pk %}" class="d-inline">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-copy me-1"></i>کپی
+      </button>
+    </form>
+    <a href="{% url 'accounts:scenario_compare' %}" class="btn btn-sm btn-outline-dark">
+      <i class="bi bi-arrow-right me-1"></i>مقایسه
+    </a>
+  </div>
+</div>
+
+<!-- پیام پوشش بیمه در صورت فعال‌شدن در شبیه‌سازی -->
+{% if insurance_saves %}
+<div class="alert alert-success border-0 shadow-sm mb-4">
+  <div class="fw-bold mb-1">
+    <i class="bi bi-shield-check me-1"></i>
+    بیمه در آزمون ضربهٔ زندگی وارد عمل شد!
+  </div>
+  <ul class="mb-0 small">
+    {% for msg in insurance_saves %}
+    <li>{{ msg }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<!-- ۴ کارت شاخص‌های کلیدی -->
+<div class="row g-3 mb-4">
+  <div class="col-md-6 col-xl-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small text-muted">امتیاز آرامش مالی</span>
+          <span class="badge bg-{{ calm_cls }} fs-6">{{ result.calm_score }} / 100</span>
+        </div>
+        <div class="small mb-1 d-flex justify-content-between">
+          <span>نبود کسری</span>
+          <span class="fw-semibold">{{ calm_no_shortfall }} / 45</span>
+        </div>
+        <div class="progress mb-2" style="height:5px;">
+          <div class="progress-bar bg-primary" style="width: {% widthratio calm_no_shortfall 45 100 %}%;"></div>
+        </div>
+        <div class="small mb-1 d-flex justify-content-between">
+          <span>صندوق اضطراری</span>
+          <span class="fw-semibold">{{ calm_emergency }} / 35</span>
+        </div>
+        <div class="progress mb-2" style="height:5px;">
+          <div class="progress-bar bg-success" style="width: {% widthratio calm_emergency 35 100 %}%;"></div>
+        </div>
+        <div class="small mb-1 d-flex justify-content-between">
+          <span>فشار اقساط ({{ debt_ratio_pct }}٪ درآمد)</span>
+          <span class="fw-semibold">{{ calm_debt }} / 20</span>
+        </div>
+        <div class="progress" style="height:5px;">
+          <div class="progress-bar bg-info" style="width: {% widthratio calm_debt 20 100 %}%;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-6 col-xl-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="small text-muted mb-2">هواشناسی ۳۰ روزه و ریسک کسری</div>
+        <div class="mb-2">
+          <span class="badge {{ meta.badge_class }} fs-6 px-3 py-2">
+            <i class="bi {{ meta.icon }} me-1"></i>{{ meta.label }}
+          </span>
+        </div>
+        <div class="small text-muted mb-2">{{ meta.desc }}</div>
+        <div class="small d-flex justify-content-between border-top pt-2">
+          <span>احتمال کسری در افق:</span>
+          <strong class="{% if shortfall_pct >= 20 %}text-danger{% elif shortfall_pct > 0 %}text-warning{% else %}text-success{% endif %}">
+            {{ shortfall_pct }}٪
+          </strong>
+        </div>
+        <div class="small d-flex justify-content-between mt-1">
+          <span>کف موجودی پیش‌بینی:</span>
+          <strong>{{ result.min_projected_balance|toman }}</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-6 col-xl-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="small text-muted mb-2">موجودی پایان دوره (آینهٔ تورم)</div>
+        <div class="small text-muted">اسمی (p50):</div>
+        <div class="fs-5 fw-bold text-primary mb-2">{{ end_p50|toman }}</div>
+        <div class="small text-muted">واقعی به قدرت خرید امروز:</div>
+        <div class="fs-6 fw-bold text-warning-emphasis">{{ result.real_end_balance|toman }}</div>
+        <div class="small text-muted border-top pt-2 mt-2">
+          هزینهٔ کل سود/بیمه: <strong>{{ result.total_cost|toman }}</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-6 col-xl-3">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="small text-muted mb-2">وضعیت هدف و پایهٔ داده</div>
+        {% if scenario.goal %}
+        <div class="fw-semibold mb-1">{{ scenario.goal.title }}</div>
+        <div class="small mb-2">
+          {% if result.goal_reached_month %}
+          <span class="badge bg-success-subtle text-success border">رسیدن در ماه {{ result.goal_reached_month }}</span>
+          {% else %}
+          <span class="badge bg-warning-subtle text-warning border">در افق {{ result.horizon_months }} ماهه نمی‌رسد</span>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="text-muted small mb-2">هدفی به این مسیر متصل نشده است.</div>
+        {% endif %}
+
+        <div class="small text-muted border-top pt-2 mt-2">
+          ترکیب الگوی پیش‌بینی:
+          <div class="progress my-1" style="height:6px;">
+            <div class="progress-bar bg-primary" style="width: {{ own_pct }}%;"></div>
+            <div class="progress-bar bg-secondary bg-opacity-50" style="width: {{ peer_pct }}%;"></div>
+          </div>
+          <span style="font-size:0.75rem;">
+            {{ own_pct }}٪ دادهٔ شما ({{ result.months_of_data }} ماه) · {{ peer_pct }}٪ افراد مشابه ({{ result.peer_sample_size }})
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- نمودار کامل p10 / p50 / p90 و real_p50 -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h6 class="fw-bold mb-0">
+      <i class="bi bi-graph-up text-primary me-1"></i>
+      نمودار بازهٔ عدم قطعیت مونت‌کارلو (p10 تا p90) و آینهٔ تورم
+    </h6>
+    <div class="form-check form-switch mb-0">
+      <input class="form-check-input" type="checkbox" role="switch" id="detailShowReal" checked>
+      <label class="form-check-label small" for="detailShowReal">نمایش خط قدرت خرید واقعی (تورمی)</label>
+    </div>
+  </div>
+  <div class="card-body">
+    <div style="position: relative; min-height: 310px;">
+      <canvas id="scenarioDetailChart"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- اصلاح خرج‌های این مسیر و تبدیل به بودجه واقعی -->
+{% if spending_change_rows %}
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <h6 class="fw-bold mb-2">
+        <i class="bi bi-sliders2 text-primary me-1"></i>
+        اصلاح خرج‌های ثبت‌شده در این مسیر
+      </h6>
+      <div class="d-flex flex-wrap gap-2">
+        {% for item in spending_change_rows %}
+        <span class="badge {% if item.pct < 0 %}bg-success-subtle text-success border border-success-subtle{% else %}bg-danger-subtle text-danger border border-danger-subtle{% endif %} px-3 py-2">
+          <i class="bi {{ item.icon }} me-1"></i>
+          {{ item.name }}: {% if item.pct > 0 %}+{% endif %}{{ item.pct }}٪
+        </span>
+        {% endfor %}
+      </div>
+    </div>
+    <form method="post" action="{% url 'accounts:scenario_apply_budgets' scenario.pk %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-outline-primary">
+        <i class="bi bi-check2-all me-1"></i>
+        اعمال اصلاح خرج این مسیر روی بودجه‌های من
+      </button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <!-- ستون راست: اقدام‌های ترکیبی -->
+  <div class="col-lg-6">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <div>
+          <h6 class="fw-bold mb-0">
+            <i class="bi bi-layers text-primary me-1"></i>
+            اقدام‌های ترکیبی این مسیر
+          </h6>
+          <small class="text-muted">وام، سپرده‌گذاری، بیمه، سرمایه‌گذاری یا پرداخت یک‌باره</small>
+        </div>
+        <a href="{% url 'accounts:scenario_action_create' scenario.pk %}" class="btn btn-sm btn-primary">
+          <i class="bi bi-plus-lg me-1"></i>افزودن اقدام
+        </a>
+      </div>
+      <div class="card-body">
+        {% if actions_list %}
+        <div class="list-group list-group-flush">
+          {% for item in actions_list %}
+          {% with act=item.action %}
+          <div class="list-group-item px-0 py-3">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div class="fw-bold">
+                  {{ act.title|default:act.get_action_type_display }}
+                  <span class="badge bg-light text-dark border ms-1">{{ act.get_action_type_display }}</span>
+                </div>
+                <div class="small text-muted mt-1">
+                  مبلغ: <strong>{{ act.amount|toman }}</strong>
+                  {% if act.months %} · مدت: <strong>{{ act.months }} ماه</strong>{% endif %}
+                  {% if act.start_after_months %} · شروع بعد از <strong>{{ act.start_after_months }} ماه</strong>{% endif %}
+                </div>
+                {% if item.est_installment %}
+                <div class="small text-danger mt-1">
+                  <i class="bi bi-calculator me-1"></i>
+                  قسط ماهانهٔ تخمینی: <strong>{{ item.est_installment|toman }}</strong>
+                </div>
+                {% endif %}
+                {% if act.product %}
+                <div class="small text-primary mt-1">
+                  <i class="bi bi-box-seam me-1"></i>محصول: {{ act.product.name }}
+                  {% if act.product.annual_rate %} ({{ act.product.annual_rate }}٪){% endif %}
+                </div>
+                {% endif %}
+              </div>
+              <div class="text-nowrap">
+                <a href="{% url 'accounts:scenario_action_edit' scenario.pk act.pk %}" class="btn btn-sm btn-outline-secondary" title="ویرایش">
+                  <i class="bi bi-pencil"></i>
+                </a>
+                <form
+                  method="post"
+                  action="{% url 'accounts:scenario_action_delete' scenario.pk act.pk %}"
+                  class="d-inline js-confirm-delete"
+                  data-title="حذف اقدام"
+                  data-text="آیا از حذف اقدام «{{ act }}» مطمئن هستید؟"
+                  data-confirm-text="بله، حذف شود"
+                >
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-danger" title="حذف">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-4">
+          <i class="bi bi-layers fs-2 d-block mb-2 opacity-50"></i>
+          <p class="small mb-2">هنوز اقدام مالی (وام، سپرده، بیمه یا سرمایه‌گذاری) به این مسیر اضافه نشده است.</p>
+          <a href="{% url 'accounts:scenario_action_create' scenario.pk %}" class="btn btn-sm btn-outline-primary">
+            افزودن اولین اقدام ترکیبی
+          </a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- ستون چپ: آزمون ضربهٔ زندگی -->
+  <div class="col-lg-6">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <div>
+          <h6 class="fw-bold mb-0">
+            <i class="bi bi-lightning-charge text-danger me-1"></i>
+            آزمون ضربهٔ زندگی (Stress Test)
+          </h6>
+          <small class="text-muted">مقاومت این مسیر را در برابر اتفاق‌های غیرمنتظره بسنجید</small>
+        </div>
+        <a href="{% url 'accounts:scenario_event_create' scenario.pk %}" class="btn btn-sm btn-outline-danger">
+          <i class="bi bi-plus-lg me-1"></i>ضربهٔ سفارشی
+        </a>
+      </div>
+
+      <div class="card-body">
+        <!-- ۴ دکمهٔ پیش‌فرض یک‌کلیک -->
+        <div class="mb-3">
+          <div class="small text-muted mb-2">تست سریع با یک کلیک:</div>
+          <div class="d-flex flex-wrap gap-2">
+            <form method="post" action="{% url 'accounts:scenario_event_preset' scenario.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="preset" value="job_loss_3m">
+              <button type="submit" class="btn btn-sm btn-outline-danger">
+                <i class="bi bi-briefcase-fill me-1"></i>۳ ماه بیکاری
+              </button>
+            </form>
+            <form method="post" action="{% url 'accounts:scenario_event_preset' scenario.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="preset" value="accident">
+              <button type="submit" class="btn btn-sm btn-outline-warning text-dark">
+                <i class="bi bi-bandaid-fill me-1"></i>حادثه / درمان
+              </button>
+            </form>
+            <form method="post" action="{% url 'accounts:scenario_event_preset' scenario.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="preset" value="marriage">
+              <button type="submit" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-hearts me-1"></i>ازدواج
+              </button>
+            </form>
+            <form method="post" action="{% url 'accounts:scenario_event_preset' scenario.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="preset" value="child">
+              <button type="submit" class="btn btn-sm btn-outline-info text-dark">
+                <i class="bi bi-emoji-smile me-1"></i>تولد فرزند
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- باکس هوشمند پیشنهاد بیمه برای ضربه‌های بدون پوشش -->
+        {% if insurance_suggestions %}
+        <div class="alert alert-warning border-warning-subtle mb-3">
+          <div class="fw-bold small mb-2">
+            <i class="bi bi-shield-exclamation me-1"></i>
+            پیشنهاد هوشمند: این ضربه‌ها بدون پوشش بیمه هستند!
+          </div>
+          {% for sug in insurance_suggestions %}
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-1 {% if not forloop.last %}border-bottom border-warning-subtle pb-2 mb-2{% endif %}">
+            <div class="small">
+              <strong>{{ sug.product.name }}</strong>
+              <span class="text-muted">({{ sug.product.monthly_premium|toman }} / ماه)</span>
+              <div class="text-muted" style="font-size:0.76rem;">پوشش ۷۰٪ برای: {{ sug.matched_events_text }}</div>
+            </div>
+            <form method="post" action="{% url 'accounts:scenario_add_insurance' scenario.pk sug.product.pk %}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-success">
+                <i class="bi bi-shield-plus me-1"></i>
+                افزودن بیمهٔ {{ sug.product.name }} و تست مجدد
+              </button>
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        <!-- لیست ضربه‌های ثبت‌شده -->
+        {% if events_list %}
+        <div class="list-group list-group-flush">
+          {% for item in events_list %}
+          {% with ev=item.event %}
+          <div class="list-group-item px-0 py-3">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <div>
+                <div class="fw-bold">
+                  {{ ev.get_kind_display }}
+                  <span class="badge bg-light text-dark border ms-1">{{ ev.date|jdate }}</span>
+                  {% if item.is_covered %}
+                  <span class="badge bg-success-subtle text-success border border-success-subtle">
+                    <i class="bi bi-shield-check me-1"></i>پوشش بیمه (۷۰٪)
+                  </span>
+                  {% else %}
+                  <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                    بدون پوشش بیمه
+                  </span>
+                  {% endif %}
+                </div>
+                <div class="small text-muted mt-1">
+                  {% if ev.one_time_amount %}
+                  اثر یک‌باره: <strong class="{% if ev.one_time_amount < 0 %}text-danger{% else %}text-success{% endif %}">{{ ev.one_time_amount|toman }}</strong>
+                  {% endif %}
+                  {% if ev.monthly_amount %}
+                  {% if ev.one_time_amount %} · {% endif %}
+                  اثر ماهانه: <strong class="{% if ev.monthly_amount < 0 %}text-danger{% else %}text-success{% endif %}">{{ ev.monthly_amount|toman }}</strong>
+                  ({% if ev.duration_months %}{{ ev.duration_months }} ماه{% else %}دائمی{% endif %})
+                  {% endif %}
+                </div>
+              </div>
+              <div class="text-nowrap">
+                <a href="{% url 'accounts:scenario_event_edit' scenario.pk ev.pk %}" class="btn btn-sm btn-outline-secondary" title="ویرایش">
+                  <i class="bi bi-pencil"></i>
+                </a>
+                <form
+                  method="post"
+                  action="{% url 'accounts:scenario_event_delete' scenario.pk ev.pk %}"
+                  class="d-inline js-confirm-delete"
+                  data-title="حذف ضربهٔ زندگی"
+                  data-text="آیا از حذف رویداد «{{ ev.get_kind_display }}» مطمئن هستید؟"
+                  data-confirm-text="بله، حذف شود"
+                >
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-danger" title="حذف">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+          {% endwith %}
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-center text-muted py-4">
+          <i class="bi bi-shield-check fs-2 d-block mb-2 opacity-50"></i>
+          <p class="small mb-0">هنوز ضربهٔ زندگی روی این مسیر اعمال نشده است. یکی از دکمه‌های بالا را برای تست فشار امتحان کنید.</p>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endwith %}
+{{ detail_chart|json_script:"scenario-detail-chart-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const el = document.getElementById("scenario-detail-chart-data");
+  const canvas = document.getElementById("scenarioDetailChart");
+  const realToggle = document.getElementById("detailShowReal");
+  if (!el || !canvas || typeof Chart === "undefined") return;
+
+  const data = JSON.parse(el.textContent);
+
+  const chart = new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: data.labels,
+      datasets: [
+        {
+          label: "خوش‌بینانه (p90)",
+          data: data.p90,
+          borderColor: "rgba(13, 110, 253, 0.35)",
+          backgroundColor: "rgba(13, 110, 253, 0.08)",
+          borderWidth: 1.5,
+          borderDash: [4, 4],
+          pointRadius: 0,
+          fill: false,
+          tension: 0.3,
+        },
+        {
+          label: "بدبینانه (p10)",
+          data: data.p10,
+          borderColor: "rgba(13, 110, 253, 0.35)",
+          backgroundColor: "rgba(13, 110, 253, 0.14)",
+          borderWidth: 1.5,
+          borderDash: [4, 4],
+          pointRadius: 0,
+          fill: "-1",
+          tension: 0.3,
+        },
+        {
+          label: "میانه اسمی (p50)",
+          data: data.p50,
+          borderColor: "#0d6efd",
+          backgroundColor: "#0d6efd",
+          borderWidth: 3,
+          pointRadius: 3,
+          fill: false,
+          tension: 0.3,
+        },
+        {
+          label: "قدرت خرید واقعی (آینهٔ تورم)",
+          data: data.real_p50,
+          borderColor: "#fd7e14",
+          backgroundColor: "#fd7e14",
+          borderWidth: 2.5,
+          borderDash: [6, 3],
+          pointRadius: 3,
+          fill: false,
+          tension: 0.3,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { font: { family: "Vazirmatn, sans-serif" } },
+        },
+        tooltip: {
+          rtl: true,
+          titleFont: { family: "Vazirmatn, sans-serif" },
+          bodyFont: { family: "Vazirmatn, sans-serif" },
+          callbacks: {
+            label: ctx => `${ctx.dataset.label}: ${Number(ctx.parsed.y).toLocaleString("fa-IR")} تومان`,
+          },
+        },
+      },
+      scales: {
+        x: { ticks: { font: { family: "Vazirmatn, sans-serif" } } },
+        y: {
+          ticks: {
+            font: { family: "Vazirmatn, sans-serif" },
+            callback: val => Number(val).toLocaleString("fa-IR") + " ت",
+          },
+        },
+      },
+    },
+  });
+
+  if (realToggle) {
+    realToggle.addEventListener("change", () => {
+      chart.data.datasets[3].hidden = !realToggle.checked;
+      chart.update();
+    });
+  }
+})();
+</script>
+{% endblock %}

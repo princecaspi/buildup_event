@@ -1,0 +1,208 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}{% if is_edit %}ویرایش اقدام مالی{% else %}افزودن اقدام ترکیبی{% endif %} | همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش اقدام مالی{% else %}افزودن اقدام ترکیبی{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <div>
+        <h5 class="fw-bold mb-0">
+          <i class="bi bi-layers text-primary me-1"></i>
+          {% if is_edit %}ویرایش اقدام در «{{ scenario.title }}»{% else %}افزودن اقدام جدید به «{{ scenario.title }}»{% endif %}
+        </h5>
+      </div>
+      <a href="{% url 'accounts:scenario_detail' scenario.pk %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-arrow-right me-1"></i>بازگشت به کارگاه
+      </a>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+      <div class="card-body p-4">
+        <form method="post" novalidate>
+          {% csrf_token %}
+
+          {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.product.id_for_label }}">
+                انتخاب از کاتالوگ محصولات (اختیاری)
+              </label>
+              {{ form.product }}
+              <div class="form-text">با انتخاب محصول، نرخ، مدت و ماه‌های انتظار خودکار پر می‌شوند.</div>
+              {% if form.product.errors %}<div class="text-danger small mt-1">{{ form.product.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.action_type.id_for_label }}">{{ form.action_type.label }}</label>
+              {{ form.action_type }}
+              {% if form.action_type.errors %}<div class="text-danger small mt-1">{{ form.action_type.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-12">
+              <label class="form-label fw-semibold" for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+              {{ form.title }}
+              {% if form.title.errors %}<div class="text-danger small mt-1">{{ form.title.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.amount.id_for_label }}">{{ form.amount.label }}</label>
+              <div class="input-group">
+                {{ form.amount }}
+                <span class="input-group-text">تومان</span>
+              </div>
+              {% if form.amount.errors %}<div class="text-danger small mt-1">{{ form.amount.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.months.id_for_label }}">{{ form.months.label }}</label>
+              <div class="input-group">
+                {{ form.months }}
+                <span class="input-group-text">ماه</span>
+              </div>
+              {% if form.months.errors %}<div class="text-danger small mt-1">{{ form.months.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.start_after_months.id_for_label }}">
+                {{ form.start_after_months.label }}
+              </label>
+              <div class="input-group">
+                {{ form.start_after_months }}
+                <span class="input-group-text">ماه بعد</span>
+              </div>
+              <div class="form-text">مثلاً ۴ برای وام پس از ۴ ماه سپرده‌گذاری.</div>
+              {% if form.start_after_months.errors %}
+              <div class="text-danger small mt-1">{{ form.start_after_months.errors.0 }}</div>
+              {% endif %}
+            </div>
+          </div>
+
+          <!-- جعبهٔ محاسبهٔ زنده قسط یا سود -->
+          <div id="liveCalcBox" class="alert alert-light border mt-4 d-none">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                <span class="small text-muted" id="liveCalcLabel">قسط ماهانهٔ تخمینی:</span>
+                <strong class="fs-5 text-primary ms-2" id="liveCalcValue">—</strong>
+              </div>
+              <div class="small text-muted" id="liveCalcSub"></div>
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end gap-2 mt-4">
+            <a href="{% url 'accounts:scenario_detail' scenario.pk %}" class="btn btn-outline-secondary">انصراف</a>
+            <button type="submit" class="btn btn-primary px-4">
+              <i class="bi bi-check-lg me-1"></i>
+              ذخیره و شبیه‌سازی مجدد
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{{ products_meta|json_script:"products-meta-json" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const metaEl = document.getElementById("products-meta-json");
+  if (!metaEl) return;
+  const products = JSON.parse(metaEl.textContent);
+
+  const productSel = document.querySelector(".js-action-product");
+  const typeSel = document.querySelector(".js-action-type");
+  const titleInput = document.getElementById("id_title");
+  const amountInput = document.getElementById("id_amount");
+  const monthsInput = document.querySelector(".js-action-months");
+  const startInput = document.querySelector(".js-action-start");
+
+  const calcBox = document.getElementById("liveCalcBox");
+  const calcLabel = document.getElementById("liveCalcLabel");
+  const calcValue = document.getElementById("liveCalcValue");
+  const calcSub = document.getElementById("liveCalcSub");
+
+  function parseToman(str) {
+    if (!str) return 0;
+    const fa = "۰۱۲۳۴۵۶۷۸۹";
+    let clean = String(str).replace(/[۰-۹]/g, d => fa.indexOf(d)).replace(/[^0-9]/g, "");
+    return parseInt(clean || "0", 10);
+  }
+
+  function formatComma(num) {
+    return Math.round(num).toLocaleString("en-US");
+  }
+
+  function calcLoanInstallment(principal, annualRate, months) {
+    if (principal <= 0 || months <= 0) return 0;
+    if (!annualRate || annualRate <= 0) return Math.round(principal / months);
+    const r = (annualRate / 100) / 12;
+    const f = Math.pow(1 + r, months);
+    return Math.round(principal * (r * f) / (f - 1));
+  }
+
+  function updatePreview() {
+    const actionType = typeSel ? typeSel.value : "";
+    const prod = productSel && productSel.value ? products[productSel.value] : null;
+    const amount = parseToman(amountInput ? amountInput.value : "0");
+    const months = parseInt((monthsInput ? monthsInput.value : "0") || "0", 10);
+
+    if (actionType === "loan" && amount > 0 && months > 0) {
+      const rate = prod ? (prod.annual_rate || 23) : 23;
+      const inst = calcLoanInstallment(amount, rate, months);
+      const totalInterest = Math.max(0, inst * months - amount);
+      calcBox.classList.remove("d-none");
+      calcLabel.textContent = `قسط ماهانهٔ تخمینی (نرخ ${rate}٪):`;
+      calcValue.textContent = inst.toLocaleString("fa-IR") + " تومان";
+      calcSub.textContent = `مجموع سود وام: ${totalInterest.toLocaleString("fa-IR")} تومان`;
+    } else if ((actionType === "deposit" || actionType === "invest") && amount > 0) {
+      const rate = prod ? (prod.annual_rate || (actionType === "deposit" ? 18 : 30)) : (actionType === "deposit" ? 18 : 30);
+      const monthlyProfit = Math.round(amount * (rate / 100) / 12);
+      calcBox.classList.remove("d-none");
+      calcLabel.textContent = `سود ماهانهٔ تخمینی (نرخ ${rate}٪):`;
+      calcValue.textContent = monthlyProfit.toLocaleString("fa-IR") + " تومان";
+      calcSub.textContent = prod && prod.provider ? `ارائه‌دهنده: ${prod.provider}` : "";
+    } else if (actionType === "insurance" && amount > 0) {
+      calcBox.classList.remove("d-none");
+      calcLabel.textContent = "حق بیمهٔ ماهانه:";
+      calcValue.textContent = amount.toLocaleString("fa-IR") + " تومان";
+      calcSub.textContent = prod && prod.covered_events && prod.covered_events.length
+        ? "در آزمون ضربهٔ زندگی ۷۰٪ هزینهٔ رویدادهای تحت پوشش را جبران می‌کند."
+        : "";
+    } else {
+      calcBox.classList.add("d-none");
+    }
+  }
+
+  if (productSel) {
+    productSel.addEventListener("change", () => {
+      const prod = products[productSel.value];
+      if (!prod) {
+        updatePreview();
+        return;
+      }
+      if (typeSel) typeSel.value = prod.action_type;
+      if (titleInput) titleInput.value = prod.name;
+      if (amountInput) amountInput.value = formatComma(prod.default_amount_toman);
+      if (monthsInput) monthsInput.value = prod.default_months;
+      if (startInput) startInput.value = prod.waiting_months;
+      updatePreview();
+    });
+  }
+
+  [typeSel, amountInput, monthsInput, startInput].forEach(el => {
+    if (el) el.addEventListener("input", updatePreview);
+    if (el) el.addEventListener("change", updatePreview);
+  });
+
+  updatePreview();
+})();
+</script>
+{% endblock %}

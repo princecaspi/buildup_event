@@ -1,0 +1,170 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}{% if is_edit %}ویرایش ضربهٔ زندگی{% else %}افزودن ضربهٔ زندگی{% endif %} | همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش ضربهٔ زندگی{% else %}افزودن ضربهٔ زندگی{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="fw-bold mb-0">
+        <i class="bi bi-lightning-charge text-danger me-1"></i>
+        {% if is_edit %}ویرایش رویداد در «{{ scenario.title }}»{% else %}آزمون ضربهٔ زندگی در «{{ scenario.title }}»{% endif %}
+      </h5>
+      <a href="{% url 'accounts:scenario_detail' scenario.pk %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-arrow-right me-1"></i>بازگشت به کارگاه
+      </a>
+    </div>
+
+    {% if not is_edit %}
+    <div class="card border-0 shadow-sm mb-3">
+      <div class="card-body py-3">
+        <div class="small text-muted mb-2">پر کردن سریع فرم با الگوهای آماده:</div>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-sm btn-outline-danger js-event-fill" data-preset="job_loss">
+            ۳ ماه بیکاری
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-warning text-dark js-event-fill" data-preset="accident">
+            حادثه / درمان
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-primary js-event-fill" data-preset="marriage">
+            ازدواج
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-info text-dark js-event-fill" data-preset="child">
+            تولد فرزند
+          </button>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card border-0 shadow-sm">
+      <div class="card-body p-4">
+        <div class="alert alert-light border small mb-4">
+          <i class="bi bi-info-circle text-primary me-1"></i>
+          <strong>راهنمای علامت اعداد:</strong>
+          برای هزینه یا افت درآمد عدد را <strong>منفی</strong> (مثلاً <code>-30,000,000</code>) و برای دریافتی یا افزایش درآمد عدد را <strong>مثبت</strong> وارد کنید.
+        </div>
+
+        <form method="post" novalidate>
+          {% csrf_token %}
+
+          {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.kind.id_for_label }}">{{ form.kind.label }}</label>
+              {{ form.kind }}
+              {% if form.kind.errors %}<div class="text-danger small mt-1">{{ form.kind.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.date.id_for_label }}">{{ form.date.label }}</label>
+              {{ form.date }}
+              {% if form.date.errors %}<div class="text-danger small mt-1">{{ form.date.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.one_time_amount.id_for_label }}">
+                {{ form.one_time_amount.label }}
+              </label>
+              <div class="input-group">
+                {{ form.one_time_amount }}
+                <span class="input-group-text">تومان</span>
+              </div>
+              {% if form.one_time_amount.errors %}
+              <div class="text-danger small mt-1">{{ form.one_time_amount.errors.0 }}</div>
+              {% endif %}
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.monthly_amount.id_for_label }}">
+                {{ form.monthly_amount.label }}
+              </label>
+              <div class="input-group">
+                {{ form.monthly_amount }}
+                <span class="input-group-text">تومان</span>
+              </div>
+              {% if form.monthly_amount.errors %}
+              <div class="text-danger small mt-1">{{ form.monthly_amount.errors.0 }}</div>
+              {% endif %}
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.duration_months.id_for_label }}">
+                {{ form.duration_months.label }}
+              </label>
+              <div class="input-group">
+                {{ form.duration_months }}
+                <span class="input-group-text">ماه</span>
+              </div>
+              {% if form.duration_months.errors %}
+              <div class="text-danger small mt-1">{{ form.duration_months.errors.0 }}</div>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end gap-2 mt-4">
+            <a href="{% url 'accounts:scenario_detail' scenario.pk %}" class="btn btn-outline-secondary">انصراف</a>
+            <button type="submit" class="btn btn-danger px-4">
+              <i class="bi bi-lightning-fill me-1"></i>
+              ثبت ضربه و شبیه‌سازی مجدد
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const buttons = document.querySelectorAll(".js-event-fill");
+  if (!buttons.length) return;
+
+  const monthlyIncome = Number("{{ monthly_income_toman|default:30000000 }}");
+  const kindEl = document.getElementById("id_kind");
+  const oneTimeEl = document.getElementById("id_one_time_amount");
+  const monthlyEl = document.getElementById("id_monthly_amount");
+  const durationEl = document.getElementById("id_duration_months");
+
+  function fmtSigned(num) {
+    if (!num) return "0";
+    const sign = num < 0 ? "-" : "";
+    return sign + Math.abs(Math.round(num)).toLocaleString("en-US");
+  }
+
+  buttons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.preset;
+      if (p === "job_loss") {
+        kindEl.value = "job_loss";
+        oneTimeEl.value = "0";
+        monthlyEl.value = fmtSigned(-monthlyIncome);
+        durationEl.value = "3";
+      } else if (p === "accident") {
+        kindEl.value = "accident";
+        oneTimeEl.value = fmtSigned(-Math.max(monthlyIncome * 2, 50000000));
+        monthlyEl.value = "0";
+        durationEl.value = "";
+      } else if (p === "marriage") {
+        kindEl.value = "marriage";
+        oneTimeEl.value = fmtSigned(-Math.max(monthlyIncome * 5, 150000000));
+        monthlyEl.value = "0";
+        durationEl.value = "";
+      } else if (p === "child") {
+        kindEl.value = "child";
+        oneTimeEl.value = fmtSigned(-Math.max(monthlyIncome * 2, 60000000));
+        monthlyEl.value = fmtSigned(-Math.max(Math.round(monthlyIncome * 0.25), 8000000));
+        durationEl.value = "12";
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

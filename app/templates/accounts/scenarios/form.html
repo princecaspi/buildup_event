@@ -1,0 +1,214 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}{% if is_edit %}ویرایش جهان موازی{% else %}ساخت جهان موازی جدید{% endif %} | همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش جهان موازی{% else %}ساخت جهان موازی جدید{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-9">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="fw-bold mb-0">
+        <i class="bi bi-diagram-3 text-primary me-1"></i>
+        {% if is_edit %}ویرایش مسیر «{{ scenario.title }}»{% else %}ساخت یک جهان موازی جدید{% endif %}
+      </h5>
+      <a href="{% if is_edit %}{% url 'accounts:scenario_detail' scenario.pk %}{% else %}{% url 'accounts:scenario_compare' %}{% endif %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-arrow-right me-1"></i>بازگشت
+      </a>
+    </div>
+
+    <form method="post" novalidate>
+      {% csrf_token %}
+
+      <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3">
+          <h6 class="fw-bold mb-0">۱. مشخصات پایهٔ مسیر</h6>
+        </div>
+        <div class="card-body">
+          {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+              {{ form.title }}
+              {% if form.title.errors %}<div class="text-danger small mt-1">{{ form.title.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.goal.id_for_label }}">{{ form.goal.label }}</label>
+              {{ form.goal }}
+              {% if form.goal.errors %}<div class="text-danger small mt-1">{{ form.goal.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.annual_inflation_rate.id_for_label }}">
+                {{ form.annual_inflation_rate.label }}
+              </label>
+              <div class="input-group">
+                {{ form.annual_inflation_rate }}
+                <span class="input-group-text">٪</span>
+              </div>
+              <div class="form-text">برای محاسبهٔ «آینهٔ تورم» (قدرت خرید واقعی پایان دوره).</div>
+              {% if form.annual_inflation_rate.errors %}
+              <div class="text-danger small mt-1">{{ form.annual_inflation_rate.errors.0 }}</div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- اسلایدرهای اصلاح خرج دسته‌های غیرضروری -->
+      <div class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <h6 class="fw-bold mb-0">۲. شبیه‌سازی اصلاح خرج (دسته‌های غیرضروری)</h6>
+            <small class="text-muted">با جابه‌جایی اسلایدرها بین ۵۰٪- تا ۵۰٪+ ببینید تغییر عادت‌ها چقدر پس‌انداز آزاد می‌کند.</small>
+          </div>
+          <button type="button" id="resetSlidersBtn" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-arrow-counterclockwise me-1"></i>صفر کردن همه
+          </button>
+        </div>
+
+        <div class="card-body">
+          <div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+            <div>
+              <span class="text-muted small">اثر خالص ماهانه روی جریان نقدی:</span>
+              <strong id="liveMonthlySavings" class="fs-5 ms-2">۰ تومان</strong>
+            </div>
+            <div>
+              <span class="text-muted small">معادل سالانه:</span>
+              <strong id="liveYearlySavings" class="ms-2">۰ تومان</strong>
+            </div>
+          </div>
+
+          <div class="row g-3">
+            {% for item in sliders %}
+            <div class="col-md-6">
+              <div class="border rounded-3 p-3 h-100 bg-light-subtle">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <div class="fw-semibold">
+                    <i class="bi {{ item.category.icon|default:'bi-tag' }} text-primary me-1"></i>
+                    {{ item.category.name }}
+                  </div>
+                  <span
+                    class="badge js-pct-badge {% if item.pct < 0 %}bg-success{% elif item.pct > 0 %}bg-danger{% else %}bg-secondary{% endif %}"
+                    data-slug="{{ item.slug }}"
+                  >
+                    {% if item.pct > 0 %}+{% endif %}{{ item.pct }}٪
+                  </span>
+                </div>
+
+                <input
+                  type="range"
+                  class="form-range js-spend-slider"
+                  name="spend_{{ item.slug }}"
+                  min="-50"
+                  max="50"
+                  step="5"
+                  value="{{ item.pct }}"
+                  data-slug="{{ item.slug }}"
+                  data-mean-toman="{{ item.mean_toman }}"
+                >
+
+                <div class="d-flex justify-content-between small text-muted mt-1">
+                  <span>میانگین فعلی: {{ item.mean_rial|toman }}</span>
+                  <span class="js-delta-label fw-medium" data-slug="{{ item.slug }}">بدون تغییر</span>
+                </div>
+              </div>
+            </div>
+            {% empty %}
+            <div class="col-12 text-muted small">دستهٔ غیرضروری فعالی تعریف نشده است.</div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+
+      <div class="d-flex justify-content-end gap-2">
+        <a href="{% if is_edit %}{% url 'accounts:scenario_detail' scenario.pk %}{% else %}{% url 'accounts:scenario_compare' %}{% endif %}" class="btn btn-outline-secondary">
+          انصراف
+        </a>
+        <button type="submit" class="btn btn-primary px-4">
+          <i class="bi bi-play-fill me-1"></i>
+          {% if is_edit %}ذخیره و شبیه‌سازی مجدد{% else %}ساخت و اجرای شبیه‌سازی{% endif %}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const sliders = Array.from(document.querySelectorAll(".js-spend-slider"));
+  const monthlyEl = document.getElementById("liveMonthlySavings");
+  const yearlyEl = document.getElementById("liveYearlySavings");
+  const resetBtn = document.getElementById("resetSlidersBtn");
+
+  function formatToman(num) {
+    return Math.abs(Math.round(num)).toLocaleString("fa-IR") + " تومان";
+  }
+
+  function recalc() {
+    let totalMonthlySaving = 0;
+
+    sliders.forEach(sl => {
+      const slug = sl.dataset.slug;
+      const pct = parseInt(sl.value || "0", 10);
+      const meanToman = parseInt(sl.dataset.meanToman || "0", 10);
+      const deltaSpend = Math.round(meanToman * (pct / 100));
+      const saving = -deltaSpend;
+      totalMonthlySaving += saving;
+
+      const badge = document.querySelector(`.js-pct-badge[data-slug="${slug}"]`);
+      const deltaLabel = document.querySelector(`.js-delta-label[data-slug="${slug}"]`);
+
+      if (badge) {
+        badge.textContent = (pct > 0 ? `+${pct}٪` : `${pct}٪`);
+        badge.className = "badge js-pct-badge " + (pct < 0 ? "bg-success" : pct > 0 ? "bg-danger" : "bg-secondary");
+      }
+      if (deltaLabel) {
+        if (pct === 0 || meanToman === 0) {
+          deltaLabel.textContent = "بدون تغییر";
+          deltaLabel.className = "js-delta-label fw-medium text-muted";
+        } else if (saving > 0) {
+          deltaLabel.textContent = `صرفه‌جویی ${formatToman(saving)} / ماه`;
+          deltaLabel.className = "js-delta-label fw-medium text-success";
+        } else {
+          deltaLabel.textContent = `افزایش خرج ${formatToman(saving)} / ماه`;
+          deltaLabel.className = "js-delta-label fw-medium text-danger";
+        }
+      }
+    });
+
+    if (totalMonthlySaving > 0) {
+      monthlyEl.textContent = `+ ${formatToman(totalMonthlySaving)} صرفه‌جویی`;
+      monthlyEl.className = "fs-5 ms-2 text-success";
+      yearlyEl.textContent = `+ ${formatToman(totalMonthlySaving * 12)}`;
+      yearlyEl.className = "ms-2 text-success";
+    } else if (totalMonthlySaving < 0) {
+      monthlyEl.textContent = `− ${formatToman(totalMonthlySaving)} افزایش هزینه`;
+      monthlyEl.className = "fs-5 ms-2 text-danger";
+      yearlyEl.textContent = `− ${formatToman(totalMonthlySaving * 12)}`;
+      yearlyEl.className = "ms-2 text-danger";
+    } else {
+      monthlyEl.textContent = "۰ تومان";
+      monthlyEl.className = "fs-5 ms-2 text-muted";
+      yearlyEl.textContent = "۰ تومان";
+      yearlyEl.className = "ms-2 text-muted";
+    }
+  }
+
+  sliders.forEach(sl => sl.addEventListener("input", recalc));
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      sliders.forEach(sl => { sl.value = "0"; });
+      recalc();
+    });
+  }
+  recalc();
+})();
+</script>
+{% endblock %}
