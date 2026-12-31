@@ -1,0 +1,84 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}{% if is_edit %}ویرایش تعهد تکراری{% else %}افزودن تعهد یا درآمد تکراری{% endif %} — همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش «{{ item.title }}»{% else %}ثبت تعهد یا درآمد تکراری جدید{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-8">
+    <div class="glass-card p-4 p-md-5">
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors|join:" " }}</div>
+        {% endif %}
+
+        <div class="row g-3 mb-4">
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.title.label }}</label>
+            {{ form.title }}
+            {% if form.title.errors %}<div class="text-danger x-small mt-1">{{ form.title.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small text-teal-muted">{{ form.kind.label }}</label>
+            {{ form.kind }}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small text-teal-muted">{{ form.direction.label }}</label>
+            {{ form.direction }}
+          </div>
+
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.amount.label }}</label>
+            {{ form.amount }}
+            {% if form.amount.errors %}<div class="text-danger x-small mt-1">{{ form.amount.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.account.label }}</label>
+            {{ form.account }}
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small text-teal-muted">{{ form.category.label }}</label>
+            {{ form.category }}
+          </div>
+
+          <div class="col-md-3">
+            <label class="form-label small text-teal-muted">{{ form.interval_months.label }}</label>
+            {{ form.interval_months }}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small text-teal-muted">{{ form.next_due.label }}</label>
+            {{ form.next_due }}
+            {% if form.next_due.errors %}<div class="text-danger x-small mt-1">{{ form.next_due.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small text-teal-muted">{{ form.end_date.label }}</label>
+            {{ form.end_date }}
+            {% if form.end_date.errors %}<div class="text-danger x-small mt-1">{{ form.end_date.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small text-teal-muted">{{ form.remaining_count.label }}</label>
+            {{ form.remaining_count }}
+          </div>
+
+          <div class="col-12">
+            <div class="form-check form-switch mt-2">
+              {{ form.is_active }}
+              <label class="form-check-label small text-white" for="{{ form.is_active.id_for_label }}">
+                فعال است (در هواشناسی ۳۰ روزه و شبیه‌سازی آینده محاسبه شود)
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between">
+          <a href="{% url 'accounts:recurring_list' %}" class="btn btn-glass px-4">بازگشت</a>
+          <button type="submit" class="btn btn-accent px-4">
+            <i class="bi bi-check2-circle me-1"></i>{% if is_edit %}ذخیره تغییرات{% else %}ثبت در تقویم{% endif %}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

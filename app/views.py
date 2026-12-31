@@ -7,6 +7,8 @@ from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 import datetime
 import re
 
+import jdatetime
+
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import transaction
@@ -19,10 +21,13 @@ from django.views.decorators.http import require_POST
 from .forms import (
     BalanceAdjustForm,
     BankAccountForm,
+    BudgetForm,
     CategoryForm,
     CodeForm,
     CsvImportForm,
     FinancialProfileForm,
+    GoalContributeForm,
+    GoalForm,
     MerchantRuleForm,
     OnboardingAccountFormSet,
     OnboardingGoalForm,
@@ -30,6 +35,7 @@ from .forms import (
     PasswordForm,
     PhoneForm,
     ProfileForm,
+    RecurringItemForm,
     RegisterForm,
     SmsImportForm,
     TransactionFilterForm,
@@ -37,6 +43,7 @@ from .forms import (
 )
 from .models import (
     BankAccount,
+    Budget,
     Category,
     Consent,
     DataSource,
@@ -45,6 +52,7 @@ from .models import (
     Goal,
     MerchantRule,
     RawRecord,
+    RecurringItem,
     Transaction,
     User,
     aware_start_of_day,
@@ -59,6 +67,13 @@ from .services.ingestion import (
     match_recurring_item,
     retry_raw_record,
     simulate_bank_api_sync,
+from .services.planning import (
+    JALALI_MONTH_NAMES,
+    detect_recurring_candidates,
+    get_emergency_fund_benchmark,
+    get_jalali_month_budgets,
+    get_upcoming_recurring_items,
+    shift_jalali_month,
 )
 
 from .otp import send_otp, verify_otp
@@ -932,6 +947,40 @@ def transaction_list_view(request):
             "page_obj": page_obj,
             "summary": summary,
             "query_string": query_params.urlencode(),
+
+# ==================== ویوهای گام ۵: اقساط و تعهدات، بودجه ماه جلالی و هدف‌ها ====================
+
+
+@login_required
+def recurring_list_view(request):
+    all_items = (
+        RecurringItem.objects.filter(user=request.user)
+        .select_related("account", "category")
+        .order_by("-is_active", "next_due", "title")
+    )
+
+    unconfirmed_items = [i for i in all_items if not i.confirmed]
+    confirmed_items = [i for i in all_items if i.confirmed]
+
+    income_items = [i for i in confirmed_items if i.direction == Direction.IN]
+    expense_items = [i for i in confirmed_items if i.direction == Direction.OUT]
+
+    monthly_in_est = sum(int(i.amount / max(1, i.interval_months)) for i in income_items if i.is_active)
+    monthly_out_est = sum(int(i.amount / max(1, i.interval_months)) for i in expense_items if i.is_active)
+
+    upcoming_timeline = get_upcoming_recurring_items(request.user, days=30)
+
+    return render(
+        request,
+        "accounts/planning/recurring_list.html",
+        {
+            "unconfirmed_items": unconfirmed_items,
+            "income_items": income_items,
+            "expense_items": expense_items,
+            "upcoming_timeline": upcoming_timeline,
+            "monthly_in_est": monthly_in_est,
+            "monthly_out_est": monthly_out_est,
+            "monthly_net_est": monthly_in_est - monthly_out_est,
         },
     )
 
@@ -984,6 +1033,25 @@ def transaction_create_view(request):
     return render(
         request,
         "accounts/transactions/form.html",
+def recurring_create_view(request):
+    initial = {}
+    if request.GET.get("direction") in (Direction.IN, Direction.OUT):
+        initial["direction"] = request.GET["direction"]
+
+    form = RecurringItemForm(request.POST or None, user=request.user, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        item = form.save(commit=False)
+        item.user = request.user
+        item.confirmed = True
+        item.detected_automatically = False
+        item.due_day = jdatetime.date.fromgregorian(date=item.next_due).day
+        item.save()
+        messages.success(request, f"«{item.title}» در تقویم تعهدات و درآمدها ثبت شد.")
+        return redirect("accounts:recurring_list")
+
+    return render(
+        request,
+        "accounts/planning/recurring_form.html",
         {"form": form, "is_edit": False},
     )
 
@@ -1034,6 +1102,88 @@ def transaction_edit_view(request, pk: int):
         "accounts/transactions/form.html",
         {"form": form, "tx": tx, "is_edit": True},
     )
+def recurring_edit_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    old_next_due = item.next_due
+    form = RecurringItemForm(request.POST or None, instance=item, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        updated = form.save(commit=False)
+        if updated.next_due != old_next_due or updated.due_day is None:
+            updated.due_day = jdatetime.date.fromgregorian(date=updated.next_due).day
+        updated.save()
+        messages.success(request, f"تغییرات «{updated.title}» ذخیره شد.")
+        return redirect("accounts:recurring_list")
+
+    return render(
+        request,
+        "accounts/planning/recurring_form.html",
+        {"form": form, "item": item, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def recurring_confirm_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    item.confirmed = True
+    item.save(update_fields=["confirmed"])
+    messages.success(request, f"«{item.title}» تأیید و به تقویم رسمی اضافه شد.")
+    return redirect("accounts:recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_toggle_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    item.is_active = not item.is_active
+    item.save(update_fields=["is_active"])
+    state_txt = "فعال" if item.is_active else "غیرفعال"
+    messages.info(request, f"وضعیت «{item.title}» به {state_txt} تغییر کرد.")
+    return redirect("accounts:recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_mark_paid_view(request, pk: int):
+    """ثبت پرداخت/دریافت این دوره به عنوان تراکنش واقعی و انتقال سررسید به ماه جلالی بعدی."""
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    account = item.account or BankAccount.objects.filter(
+        user=request.user, status=BankAccount.Status.ACTIVE
+    ).first() or BankAccount.objects.filter(user=request.user).first()
+
+    if not account:
+        messages.warning(request, "برای ثبت پرداخت ابتدا باید حداقل یک حساب بانکی یا نقدی بسازید.")
+        return redirect("accounts:account_create")
+
+    with transaction.atomic():
+        Transaction.objects.create(
+            account=account,
+            direction=item.direction,
+            amount=item.amount,
+            occurred_at=timezone.now(),
+            category=item.category,
+            merchant=item.title[:100],
+            description=f"ثبت دورهٔ تکراری: {item.title}",
+            source=DataSource.MANUAL,
+            categorized_by=Transaction.CategorizedBy.USER if item.category else Transaction.CategorizedBy.DEFAULT,
+            confidence=100 if item.category else 60,
+            needs_review=item.category is None,
+            recurring_item=item,
+        )
+        apply_balance_delta(account, item.direction, item.amount, sign=1)
+        item.confirmed = True
+        item.advance_next_due()
+        item.save(update_fields=["next_due", "remaining_count", "is_active", "confirmed"])
+
+    action_word = "دریافت" if item.direction == Direction.IN else "پرداخت"
+    messages.success(
+        request,
+        f"{action_word} «{item.title}» ثبت شد و سررسید بعدی به دورهٔ جلالی بعد منتقل گردید.",
+    )
+    next_url = request.POST.get("next")
+    if next_url and next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("accounts:recurring_list")
 
 
 @login_required
@@ -1053,6 +1203,13 @@ def transaction_delete_view(request, pk: int):
 
     messages.warning(request, "تراکنش حذف شد و اثر آن به موجودی حساب برگشت.")
     return redirect("accounts:transaction_list")
+def recurring_scan_view(request):
+    found = detect_recurring_candidates(request.user)
+    if found:
+        messages.success(request, f"{found} الگوی تکراری جدید از تراکنش‌های شما کشف شد؛ لطفاً تأیید یا رد کنید.")
+    else:
+        messages.info(request, "الگوی تکراری جدیدی فراتر از موارد فعلی در تراکنش‌های اخیر پیدا نشد.")
+    return redirect("accounts:recurring_list")
 
 
 @login_required
@@ -1099,6 +1256,47 @@ def transaction_review_list_view(request):
             "pending_txs": pending_txs,
             "out_categories": out_categories,
             "in_categories": in_categories,
+def recurring_delete_view(request, pk: int):
+    item = get_object_or_404(RecurringItem, pk=pk, user=request.user)
+    title = item.title
+    item.delete()
+    messages.warning(request, f"«{title}» از تقویم تعهدات حذف شد.")
+    return redirect("accounts:recurring_list")
+
+
+# -------------------- بودجه‌بندی ماه جلالی --------------------
+
+
+@login_required
+def budget_list_view(request):
+    today_j = jdatetime.date.fromgregorian(date=timezone.localdate())
+    try:
+        jy = int(request.GET.get("jyear", today_j.year))
+        jm = int(request.GET.get("jmonth", today_j.month))
+        if not (1390 <= jy <= 1500 and 1 <= jm <= 12):
+            raise ValueError
+    except (ValueError, TypeError):
+        jy, jm = today_j.year, today_j.month
+
+    data = get_jalali_month_budgets(request.user, jy, jm)
+    prev_y, prev_m = shift_jalali_month(jy, jm, -1)
+    next_y, next_m = shift_jalali_month(jy, jm, 1)
+
+    years = list(range(today_j.year + 1, today_j.year - 4, -1))
+    months = [(m, name) for m, name in JALALI_MONTH_NAMES.items()]
+
+    return render(
+        request,
+        "accounts/planning/budget_list.html",
+        {
+            "data": data,
+            "prev_y": prev_y,
+            "prev_m": prev_m,
+            "next_y": next_y,
+            "next_m": next_m,
+            "years": years,
+            "months": months,
+            "is_current_month": (jy == today_j.year and jm == today_j.month),
         },
     )
 
@@ -1170,6 +1368,93 @@ def import_center_view(request):
             "csv_form": CsvImportForm(user=request.user),
             "user_accounts": user_accounts,
             "raw_records": raw_records,
+def budget_create_view(request):
+    initial = {}
+    cat_param = request.GET.get("category")
+    if cat_param and cat_param.isdigit():
+        initial["category"] = int(cat_param)
+
+    form = BudgetForm(request.POST or None, user=request.user, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        budget = form.save(commit=False)
+        budget.user = request.user
+        budget.save()
+        messages.success(request, f"بودجهٔ ماهانه برای «{budget.category.name}» ثبت شد.")
+        return redirect("accounts:budget_list")
+
+    return render(
+        request,
+        "accounts/planning/budget_form.html",
+        {"form": form, "is_edit": False},
+    )
+
+
+@login_required
+def budget_edit_view(request, pk: int):
+    budget = get_object_or_404(Budget, pk=pk, user=request.user)
+    form = BudgetForm(request.POST or None, instance=budget, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        updated = form.save()
+        messages.success(request, f"سقف بودجهٔ «{updated.category.name}» به‌روزرسانی شد.")
+        return redirect("accounts:budget_list")
+
+    return render(
+        request,
+        "accounts/planning/budget_form.html",
+        {"form": form, "budget": budget, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def budget_delete_view(request, pk: int):
+    budget = get_object_or_404(Budget, pk=pk, user=request.user)
+    cat_name = budget.category.name
+    budget.delete()
+    messages.warning(request, f"بودجهٔ دستهٔ «{cat_name}» حذف شد.")
+    return redirect("accounts:budget_list")
+
+
+# -------------------- هدف‌های مالی و صندوق اضطراری --------------------
+
+
+@login_required
+def goal_list_view(request):
+    status_filter = request.GET.get("status", "all")
+    goals_qs = Goal.objects.filter(user=request.user).order_by("priority", "id")
+    if status_filter in (Goal.Status.ACTIVE, Goal.Status.DONE, Goal.Status.CANCELLED):
+        goals_qs = goals_qs.filter(status=status_filter)
+
+    today = timezone.localdate()
+    goal_cards = []
+    for g in goals_qs:
+        days_left = (g.target_date - today).days if g.target_date else None
+        remaining_amount = max(0, g.target_amount - g.saved_amount)
+        goal_cards.append(
+            {
+                "goal": g,
+                "days_left": days_left,
+                "remaining_amount": remaining_amount,
+            }
+        )
+
+    all_active = Goal.objects.filter(user=request.user, status=Goal.Status.ACTIVE)
+    totals = {
+        "active_count": all_active.count(),
+        "total_target": all_active.aggregate(s=Sum("target_amount"))["s"] or 0,
+        "total_saved": all_active.aggregate(s=Sum("saved_amount"))["s"] or 0,
+    }
+    emergency = get_emergency_fund_benchmark(request.user)
+
+    return render(
+        request,
+        "accounts/planning/goal_list.html",
+        {
+            "goal_cards": goal_cards,
+            "status_filter": status_filter,
+            "totals": totals,
+            "emergency": emergency,
+            "contribute_form": GoalContributeForm(),
         },
     )
 
@@ -1215,6 +1500,41 @@ def import_bank_api_view(request, account_id: int):
         f"{counts['processed']} تراکنش جدید، {counts['merged']} ادغام با منابع قبلی.",
     )
     return redirect(f"{redirect('accounts:import_center').url}?tab=api")
+def goal_create_view(request):
+    next_priority = Goal.objects.filter(user=request.user).count() + 1
+    initial = {"priority": next_priority}
+    if request.GET.get("kind") in {k for k, _ in Goal.Kind.choices}:
+        initial["kind"] = request.GET["kind"]
+
+    form = GoalForm(request.POST or None, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        goal = form.save(commit=False)
+        goal.user = request.user
+        goal.save()
+        messages.success(request, f"هدف «{goal.title}» ساخته شد.")
+        return redirect("accounts:goal_list")
+
+    return render(
+        request,
+        "accounts/planning/goal_form.html",
+        {"form": form, "is_edit": False},
+    )
+
+
+@login_required
+def goal_edit_view(request, pk: int):
+    goal = get_object_or_404(Goal, pk=pk, user=request.user)
+    form = GoalForm(request.POST or None, instance=goal)
+    if request.method == "POST" and form.is_valid():
+        updated = form.save()
+        messages.success(request, f"تغییرات هدف «{updated.title}» ذخیره شد.")
+        return redirect("accounts:goal_list")
+
+    return render(
+        request,
+        "accounts/planning/goal_form.html",
+        {"form": form, "goal": goal, "is_edit": True},
+    )
 
 
 @login_required
@@ -1251,6 +1571,30 @@ def import_sample_csv_view(request):
     response = HttpResponse(content, content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = 'attachment; filename="hamzad_sample_statement.csv"'
     return response
+def goal_contribute_view(request, pk: int):
+    goal = get_object_or_404(Goal, pk=pk, user=request.user)
+    form = GoalContributeForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "لطفاً مبلغ معتبری به تومان وارد کنید.")
+        return redirect("accounts:goal_list")
+
+    op = form.cleaned_data["operation"]
+    amount = form.cleaned_data["amount"]
+    mark_done = form.cleaned_data.get("mark_done_if_reached", False)
+
+    if op == "add":
+        goal.saved_amount += amount
+        if mark_done and goal.saved_amount >= goal.target_amount and goal.status == Goal.Status.ACTIVE:
+            goal.status = Goal.Status.DONE
+            messages.success(request, f"تبریک! هدف «{goal.title}» تکمیل شد و به وضعیت «رسیده» رفت.")
+        else:
+            messages.success(request, f"پس‌انداز هدف «{goal.title}» افزایش یافت.")
+    else:
+        goal.saved_amount = max(0, goal.saved_amount - amount)
+        messages.info(request, f"مبلغ از پس‌انداز هدف «{goal.title}» کسر شد.")
+
+    goal.save(update_fields=["saved_amount", "status"])
+    return redirect("accounts:goal_list")
 
 
 @login_required
@@ -1263,6 +1607,24 @@ def raw_record_retry_view(request, pk: int):
     else:
         messages.error(request, f"پردازش مجدد ناموفق بود: {raw.error}")
     return redirect("accounts:import_center")
+def goal_reorder_view(request, pk: int):
+    direction = request.POST.get("move")
+    goals = list(Goal.objects.filter(user=request.user).order_by("priority", "id"))
+    idx = next((i for i, g in enumerate(goals) if g.pk == pk), None)
+    if idx is None:
+        return redirect("accounts:goal_list")
+
+    swap_idx = idx - 1 if direction == "up" else idx + 1
+    if 0 <= swap_idx < len(goals):
+        goals[idx], goals[swap_idx] = goals[swap_idx], goals[idx]
+        with transaction.atomic():
+            for order_num, g in enumerate(goals, start=1):
+                if g.priority != order_num:
+                    g.priority = order_num
+                    g.save(update_fields=["priority"])
+        messages.success(request, "اولویت هدف‌ها به‌روزرسانی شد.")
+
+    return redirect("accounts:goal_list")
 
 
 @login_required
@@ -1273,6 +1635,15 @@ def raw_record_ignore_view(request, pk: int):
     raw.save(update_fields=["status"])
     messages.info(request, "رکورد خام نادیده گرفته شد.")
     return redirect("accounts:import_center")
+def goal_status_view(request, pk: int):
+    goal = get_object_or_404(Goal, pk=pk, user=request.user)
+    new_status = request.POST.get("status")
+    valid = {k for k, _ in Goal.Status.choices}
+    if new_status in valid:
+        goal.status = new_status
+        goal.save(update_fields=["status"])
+        messages.success(request, f"وضعیت هدف «{goal.title}» به «{goal.get_status_display()}» تغییر یافت.")
+    return redirect("accounts:goal_list")
 
 
 @login_required
@@ -1282,3 +1653,9 @@ def raw_record_delete_view(request, pk: int):
     raw.delete()
     messages.warning(request, "رکورد خام از تاریخچه حذف شد.")
     return redirect("accounts:import_center")
+def goal_delete_view(request, pk: int):
+    goal = get_object_or_404(Goal, pk=pk, user=request.user)
+    title = goal.title
+    goal.delete()
+    messages.warning(request, f"هدف «{title}» حذف شد.")
+    return redirect("accounts:goal_list")

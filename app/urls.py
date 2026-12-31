@@ -67,4 +67,26 @@ urlpatterns = [
     path("import/raw/<int:pk>/retry/", views.raw_record_retry_view, name="raw_record_retry"),
     path("import/raw/<int:pk>/ignore/", views.raw_record_ignore_view, name="raw_record_ignore"),
     path("import/raw/<int:pk>/delete/", views.raw_record_delete_view, name="raw_record_delete"),
+# --- گام ۵: اقساط و تعهدات، بودجه ماه جلالی و هدف‌های مالی ---
+    path("planning/recurring/", views.recurring_list_view, name="recurring_list"),
+    path("planning/recurring/create/", views.recurring_create_view, name="recurring_create"),
+    path("planning/recurring/<int:pk>/edit/", views.recurring_edit_view, name="recurring_edit"),
+    path("planning/recurring/<int:pk>/confirm/", views.recurring_confirm_view, name="recurring_confirm"),
+    path("planning/recurring/<int:pk>/toggle/", views.recurring_toggle_view, name="recurring_toggle"),
+    path("planning/recurring/<int:pk>/mark-paid/", views.recurring_mark_paid_view, name="recurring_mark_paid"),
+    path("planning/recurring/<int:pk>/delete/", views.recurring_delete_view, name="recurring_delete"),
+    path("planning/recurring/scan/", views.recurring_scan_view, name="recurring_scan"),
+
+    path("planning/budgets/", views.budget_list_view, name="budget_list"),
+    path("planning/budgets/create/", views.budget_create_view, name="budget_create"),
+    path("planning/budgets/<int:pk>/edit/", views.budget_edit_view, name="budget_edit"),
+    path("planning/budgets/<int:pk>/delete/", views.budget_delete_view, name="budget_delete"),
+
+    path("planning/goals/", views.goal_list_view, name="goal_list"),
+    path("planning/goals/create/", views.goal_create_view, name="goal_create"),
+    path("planning/goals/<int:pk>/edit/", views.goal_edit_view, name="goal_edit"),
+    path("planning/goals/<int:pk>/contribute/", views.goal_contribute_view, name="goal_contribute"),
+    path("planning/goals/<int:pk>/reorder/", views.goal_reorder_view, name="goal_reorder"),
+    path("planning/goals/<int:pk>/status/", views.goal_status_view, name="goal_status"),
+    path("planning/goals/<int:pk>/delete/", views.goal_delete_view, name="goal_delete"),
 ]

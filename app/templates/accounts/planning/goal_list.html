@@ -1,0 +1,244 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}هدف‌های مالی — همزاد{% endblock %}
+{% block page_title %}هدف‌های مالی و صندوق اضطراری{% endblock %}
+
+{% block content %}
+<!-- کارت تحلیل اختصاصی صندوق اضطراری -->
+<div class="glass-card p-4 mb-4">
+  <div class="row align-items-center g-3">
+    <div class="col-lg-8">
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <i class="bi bi-shield-fill-check fs-4 {% if emergency.is_ready_for_risk %}text-success{% else %}text-warning{% endif %}"></i>
+        <h2 class="h6 fw-bold text-white mb-0">
+          سپر ایمنی (صندوق اضطراری {{ emergency.target_months }} ماهه)
+        </h2>
+        {% if emergency.is_ready_for_risk %}
+          <span class="badge bg-success-subtle text-success">تکمیل شده</span>
+        {% else %}
+          <span class="badge bg-warning-subtle text-warning">در حال ساخت ({{ emergency.months_covered }} از {{ emergency.target_months }} ماه)</span>
+        {% endif %}
+      </div>
+      <p class="small text-teal-muted mb-2">
+        بر اساس میانگین هزینهٔ ضروری ماهانه شما ({{ emergency.monthly_essential|toman }})،
+        سقف پیشنهادی صندوق اضطراری <strong class="text-white">{{ emergency.recommended_total|toman }}</strong> است.
+        موجودی فعلی هدف‌های اضطراری شما: <strong class="text-accent">{{ emergency.emergency_saved|toman }}</strong>.
+      </p>
+      <div class="progress" style="height: 8px; background: rgba(255,255,255,0.08);">
+        <div class="progress-bar {% if emergency.is_ready_for_risk %}bg-success{% else %}bg-warning{% endif %}"
+             style="width: {{ emergency.coverage_pct }}%;"></div>
+      </div>
+    </div>
+    <div class="col-lg-4 text-lg-end">
+      <a href="{% url 'accounts:goal_create' %}?kind=emergency" class="btn btn-glass btn-sm">
+        <i class="bi bi-shield-plus me-1"></i>ساخت / تقویت صندوق اضطراری
+      </a>
+    </div>
+  </div>
+</div>
+
+<!-- فیلتر وضعیت و افزودن هدف -->
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+  <div class="btn-group btn-group-sm">
+    <a href="?status=all" class="btn {% if status_filter == 'all' %}btn-accent{% else %}btn-glass{% endif %}">همه</a>
+    <a href="?status=active" class="btn {% if status_filter == 'active' %}btn-accent{% else %}btn-glass{% endif %}">فعال ({{ totals.active_count }})</a>
+    <a href="?status=done" class="btn {% if status_filter == 'done' %}btn-accent{% else %}btn-glass{% endif %}">رسیده</a>
+    <a href="?status=cancelled" class="btn {% if status_filter == 'cancelled' %}btn-accent{% else %}btn-glass{% endif %}">لغوشده</a>
+  </div>
+
+  <a href="{% url 'accounts:goal_create' %}" class="btn btn-accent">
+    <i class="bi bi-plus-lg me-1"></i>افزودن هدف مالی جدید
+  </a>
+</div>
+
+<!-- کارت‌های هدف‌ها -->
+<div class="row g-3">
+  {% for card in goal_cards %}
+  {% with g=card.goal %}
+  <div class="col-lg-6">
+    <div class="glass-card p-4 h-100 d-flex flex-column justify-content-between">
+      <div>
+        <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+          <div>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <span class="badge bg-dark border border-glass text-accent">اولویت #{{ g.priority }}</span>
+              <span class="badge {% if g.kind == 'emergency' %}bg-warning-subtle text-warning{% else %}bg-info-subtle text-info{% endif %}">
+                {{ g.get_kind_display }}
+              </span>
+              {% if g.status == 'done' %}
+                <span class="badge bg-success-subtle text-success">رسیده</span>
+              {% elif g.status == 'cancelled' %}
+                <span class="badge bg-secondary-subtle text-secondary">لغوشده</span>
+              {% endif %}
+            </div>
+            <h3 class="h5 fw-bold text-white mb-0">{{ g.title }}</h3>
+          </div>
+
+          <!-- تغییر اولویت -->
+          <div class="d-flex gap-1">
+            <form method="post" action="{% url 'accounts:goal_reorder' pk=g.pk %}" class="m-0">
+              {% csrf_token %}
+              <input type="hidden" name="move" value="up">
+              <button type="submit" class="btn btn-sm btn-glass" title="افزایش اولویت"><i class="bi bi-arrow-up"></i></button>
+            </form>
+            <form method="post" action="{% url 'accounts:goal_reorder' pk=g.pk %}" class="m-0">
+              {% csrf_token %}
+              <input type="hidden" name="move" value="down">
+              <button type="submit" class="btn btn-sm btn-glass" title="کاهش اولویت"><i class="bi bi-arrow-down"></i></button>
+            </form>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-baseline small mb-1">
+          <span class="text-teal-muted">پیشرفت پس‌انداز</span>
+          <span class="fw-bold text-accent fs-6">{{ g.progress_pct }}٪</span>
+        </div>
+        <div class="progress mb-3" style="height: 10px; background: rgba(255,255,255,0.08);">
+          <div class="progress-bar bg-success" style="width: {{ g.progress_pct }}%;"></div>
+        </div>
+
+        <div class="row g-2 small mb-3">
+          <div class="col-4">
+            <div class="x-small text-teal-muted">پس‌انداز فعلی</div>
+            <div class="fw-bold text-accent">{{ g.saved_amount|toman }}</div>
+          </div>
+          <div class="col-4">
+            <div class="x-small text-teal-muted">مبلغ هدف</div>
+            <div class="fw-bold text-white">{{ g.target_amount|toman }}</div>
+          </div>
+          <div class="col-4">
+            <div class="x-small text-teal-muted">مانده تا هدف</div>
+            <div class="fw-bold text-warning">{{ card.remaining_amount|toman }}</div>
+          </div>
+        </div>
+
+        <div class="x-small text-teal-muted mb-3">
+          <i class="bi bi-calendar-event me-1"></i>
+          {% if g.target_date %}
+            تاریخ هدف: <strong class="text-white" dir="ltr">{{ g.target_date|jdate }}</strong>
+            {% if card.days_left >= 0 %}
+              ({{ card.days_left }} روز مانده)
+            {% else %}
+              (تاریخ هدف گذشته است)
+            {% endif %}
+          {% else %}
+            بدون تاریخ هدف مشخص
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 pt-3 border-top border-glass">
+        <button type="button"
+                class="btn btn-sm btn-accent flex-grow-1 js-open-contribute"
+                data-bs-toggle="modal"
+                data-bs-target="#contributeGoalModal"
+                data-url="{% url 'accounts:goal_contribute' pk=g.pk %}"
+                data-title="{{ g.title }}">
+          <i class="bi bi-piggy-bank me-1"></i>واریز / برداشت پس‌انداز
+        </button>
+
+        {% if g.status == 'active' %}
+          <form method="post" action="{% url 'accounts:goal_status' pk=g.pk %}" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="status" value="done">
+            <button type="submit" class="btn btn-sm btn-glass" title="علامت‌گذاری به عنوان رسیده">
+              <i class="bi bi-trophy text-accent"></i>
+            </button>
+          </form>
+        {% else %}
+          <form method="post" action="{% url 'accounts:goal_status' pk=g.pk %}" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="status" value="active">
+            <button type="submit" class="btn btn-sm btn-glass" title="فعال‌سازی مجدد">
+              <i class="bi bi-arrow-counterclockwise"></i>
+            </button>
+          </form>
+        {% endif %}
+
+        <a href="{% url 'accounts:goal_edit' pk=g.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+          <i class="bi bi-pencil"></i>
+        </a>
+
+        <button type="button"
+                class="btn btn-sm btn-outline-danger js-confirm-delete"
+                data-url="{% url 'accounts:goal_delete' pk=g.pk %}"
+                data-title="حذف هدف «{{ g.title }}»؟"
+                data-text="سناریوهای متصل به این هدف نیز حذف خواهند شد."
+                title="حذف">
+          <i class="bi bi-trash"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+  {% endwith %}
+  {% empty %}
+  <div class="col-12">
+    <div class="glass-card p-5 text-center">
+      <i class="bi bi-flag display-4 text-teal-muted mb-3 d-block"></i>
+      <h3 class="h6 fw-bold text-white">هدفی در این بخش پیدا نشد</h3>
+      <a href="{% url 'accounts:goal_create' %}" class="btn btn-accent mt-2">
+        <i class="bi bi-plus-lg me-1"></i>ثبت اولین هدف مالی
+      </a>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- مودال افزودن/برداشت پس‌انداز هدف -->
+<div class="modal fade" id="contributeGoalModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="post" id="contributeGoalForm" action="">
+        {% csrf_token %}
+        <div class="modal-header border-bottom border-glass">
+          <h5 class="modal-title fw-bold">مدیریت پس‌انداز: <span id="contributeGoalTitle" class="text-accent"></span></h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body d-flex flex-column gap-3">
+          <div>
+            <label class="form-label small text-teal-muted">{{ contribute_form.operation.label }}</label>
+            {{ contribute_form.operation }}
+          </div>
+          <div>
+            <label class="form-label small text-teal-muted">{{ contribute_form.amount.label }}</label>
+            {{ contribute_form.amount }}
+          </div>
+          <div class="form-check form-switch">
+            {{ contribute_form.mark_done_if_reached }}
+            <label class="form-check-label x-small text-white" for="{{ contribute_form.mark_done_if_reached.id_for_label }}">
+              {{ contribute_form.mark_done_if_reached.label }}
+            </label>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-glass">
+          <button type="button" class="btn btn-glass" data-bs-dismiss="modal">انصراف</button>
+          <button type="submit" class="btn btn-accent">ثبت تغییر پس‌انداز</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const form = document.getElementById("contributeGoalForm");
+  const titleEl = document.getElementById("contributeGoalTitle");
+  const amtInput = form ? form.querySelector('input[name="amount"]') : null;
+
+  document.querySelectorAll(".js-open-contribute").forEach((btn) => {
+    btn.addEventListener("click", function () {
+      if (!form) return;
+      form.action = this.dataset.url;
+      titleEl.textContent = this.dataset.title || "";
+      if (amtInput) {
+        amtInput.value = "";
+        setTimeout(() => amtInput.focus(), 250);
+      }
+    });
+  });
+});
+</script>
+{% endblock %}

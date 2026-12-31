@@ -17,6 +17,7 @@ from django.utils.text import slugify
 
 from .models import (
     BankAccount,
+    Budget,
     Category,
     Consent,
     DataSource,
@@ -24,6 +25,7 @@ from .models import (
     FinancialProfile,
     Goal,
     MerchantRule,
+    RecurringItem,
     RiskLevel,
     Transaction,
     User,
@@ -959,3 +961,135 @@ class CsvImportForm(forms.Form):
         super().__init__(*args, **kwargs)
         if user is not None:
             self.fields["account"].queryset = BankAccount.objects.filter(user=user).order_by("-status", "title")
+
+    # ==================== فرم‌های گام ۵: اقساط و تعهدات تکراری، بودجه و هدف‌ها ====================
+
+    class RecurringItemForm(forms.ModelForm):
+        amount = TomanField(label="مبلغ هر دوره (تومان)", min_value=10)
+        next_due = PersianJalaliDateField(
+            label="تاریخ سررسید بعدی",
+            widget=jalali_text_widget(placeholder="مثلاً 1405/10/05"),
+        )
+        end_date = PersianJalaliDateField(
+            label="تاریخ پایان (اختیاری)",
+            required=False,
+            widget=jalali_text_widget(placeholder="در صورت دائمی بودن خالی بگذارید"),
+        )
+
+        class Meta:
+            model = RecurringItem
+            fields = [
+                "title",
+                "kind",
+                "direction",
+                "amount",
+                "account",
+                "category",
+                "interval_months",
+                "next_due",
+                "end_date",
+                "remaining_count",
+                "is_active",
+            ]
+            widgets = {
+                "title": forms.TextInput(
+                    attrs={"class": "form-control", "placeholder": "مثلاً اجاره آپارتمان، قسط وام..."}),
+                "kind": forms.Select(attrs={"class": "form-select"}),
+                "direction": forms.Select(attrs={"class": "form-select"}),
+                "account": forms.Select(attrs={"class": "form-select"}),
+                "category": forms.Select(attrs={"class": "form-select"}),
+                "interval_months": forms.NumberInput(attrs={"class": "form-control", "min": 1, "max": 24}),
+                "remaining_count": forms.NumberInput(
+                    attrs={"class": "form-control", "min": 1, "placeholder": "مثلاً ۱۲ قسط (اختیاری)"}
+                ),
+                "is_active": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+            }
+
+        def __init__(self, *args, user=None, **kwargs):
+            super().__init__(*args, **kwargs)
+            if user is not None:
+                self.fields["account"].queryset = BankAccount.objects.filter(user=user).order_by("-status", "title")
+            self.fields["account"].required = False
+            self.fields["account"].empty_label = "— انتخاب نشده —"
+            self.fields["category"].queryset = Category.objects.all().order_by("direction", "name")
+            self.fields["category"].required = False
+            self.fields["category"].empty_label = "— انتخاب نشده —"
+
+        def clean(self):
+            cd = super().clean()
+            nd, ed = cd.get("next_due"), cd.get("end_date")
+            if nd and ed and ed < nd:
+                self.add_error("end_date", "تاریخ پایان نمی‌تواند قبل از تاریخ سررسید بعدی باشد.")
+            return cd
+
+    class BudgetForm(forms.ModelForm):
+        monthly_limit = TomanField(label="سقف بودجه ماهانه (تومان)", min_value=10)
+
+        class Meta:
+            model = Budget
+            fields = ["category", "monthly_limit", "alert_threshold_pct"]
+            widgets = {
+                "category": forms.Select(attrs={"class": "form-select"}),
+                "alert_threshold_pct": forms.NumberInput(attrs={"class": "form-control", "min": 10, "max": 100}),
+            }
+
+        def __init__(self, *args, user=None, **kwargs):
+            self.user = user
+            super().__init__(*args, **kwargs)
+            self.fields["category"].queryset = Category.objects.filter(direction=Direction.OUT).order_by(
+                "-is_essential", "name"
+            )
+
+        def clean_category(self):
+            category = self.cleaned_data.get("category")
+            if self.user and category:
+                qs = Budget.objects.filter(user=self.user, category=category)
+                if self.instance and self.instance.pk:
+                    qs = qs.exclude(pk=self.instance.pk)
+                if qs.exists():
+                    raise forms.ValidationError(
+                        f"برای دستهٔ «{category.name}» قبلاً بودجه ثبت شده است؛ می‌توانید همان بودجه را ویرایش کنید."
+                    )
+            return category
+
+    class GoalForm(forms.ModelForm):
+        target_amount = TomanField(label="مبلغ هدف (تومان)", min_value=10)
+        saved_amount = TomanField(label="پس‌انداز فعلی (تومان)", required=False, min_value=0)
+        target_date = PersianJalaliDateField(
+            label="تاریخ دلخواه رسیدن به هدف",
+            required=False,
+            widget=jalali_text_widget(placeholder="مثلاً 1406/06/01"),
+        )
+
+        class Meta:
+            model = Goal
+            fields = ["title", "kind", "target_amount", "saved_amount", "target_date", "priority", "status"]
+            widgets = {
+                "title": forms.TextInput(
+                    attrs={"class": "form-control", "placeholder": "مثلاً خرید خودرو یا صندوق اضطراری"}),
+                "kind": forms.Select(attrs={"class": "form-select"}),
+                "priority": forms.NumberInput(attrs={"class": "form-control", "min": 1, "max": 50}),
+                "status": forms.Select(attrs={"class": "form-select"}),
+            }
+
+        def clean_saved_amount(self):
+            return self.cleaned_data.get("saved_amount") or 0
+
+    class GoalContributeForm(forms.Form):
+        OPERATION_CHOICES = [
+            ("add", "افزودن به پس‌انداز هدف"),
+            ("withdraw", "برداشت از پس‌انداز هدف"),
+        ]
+        operation = forms.ChoiceField(
+            label="نوع عملیات",
+            choices=OPERATION_CHOICES,
+            initial="add",
+            widget=forms.Select(attrs={"class": "form-select"}),
+        )
+        amount = TomanField(label="مبلغ (تومان)", min_value=10)
+        mark_done_if_reached = forms.BooleanField(
+            label="در صورت رسیدن به مبلغ هدف، وضعیت به «رسیده» تغییر یابد",
+            required=False,
+            initial=True,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        )

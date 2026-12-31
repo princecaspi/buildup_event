@@ -1,0 +1,284 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}اقساط و تعهدات تکراری — همزاد{% endblock %}
+{% block page_title %}تقویم اقساط، چک‌ها و تعهدات تکراری{% endblock %}
+
+{% block content %}
+<!-- خلاصه جریان ثابت ماهانه -->
+<div class="row g-3 mb-4">
+  <div class="col-md-4">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">درآمدهای ثابت ماهانه (فعال)</div>
+      <div class="fs-5 fw-bold text-success mt-1">{{ monthly_in_est|toman }}</div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">تعهدات و اقساط ثابت ماهانه (فعال)</div>
+      <div class="fs-5 fw-bold text-danger mt-1">{{ monthly_out_est|toman }}</div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">مازاد ماهانه پس از تعهدات ثابت</div>
+      <div class="fs-5 fw-bold {% if monthly_net_est >= 0 %}text-accent{% else %}text-danger{% endif %} mt-1">
+        {{ monthly_net_est|toman }}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- نوار ابزار -->
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'accounts:recurring_create' %}?direction=out" class="btn btn-accent">
+      <i class="bi bi-plus-lg me-1"></i>افزودن قسط / تعهد جدید
+    </a>
+    <a href="{% url 'accounts:recurring_create' %}?direction=in" class="btn btn-glass">
+      <i class="bi bi-cash-stack me-1"></i>افزودن درآمد تکراری
+    </a>
+  </div>
+  <form method="post" action="{% url 'accounts:recurring_scan' %}" class="m-0">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-glass">
+      <i class="bi bi-radar text-accent me-1"></i>اسکن تراکنش‌ها برای کشف تعهدات تکراری
+    </button>
+  </form>
+</div>
+
+<!-- موارد کشف‌شده خودکار نیازمند تأیید -->
+{% if unconfirmed_items %}
+<div class="glass-card p-4 mb-4 border-warning">
+  <h2 class="h6 fw-bold text-warning mb-3">
+    <i class="bi bi-stars me-1"></i>موارد کشف‌شدهٔ خودکار (نیازمند تأیید شما)
+  </h2>
+  <div class="row g-3">
+    {% for item in unconfirmed_items %}
+    <div class="col-md-6">
+      <div class="p-3 rounded-4 border border-glass d-flex flex-wrap align-items-center justify-content-between gap-2"
+           style="background: rgba(4, 20, 33, 0.6);">
+        <div>
+          <div class="fw-bold text-white">{{ item.title }}</div>
+          <div class="x-small text-teal-muted">
+            {{ item.get_kind_display }} • {{ item.amount|toman }} • سررسید بعدی: {{ item.next_due|jdate }}
+          </div>
+        </div>
+        <div class="d-flex gap-1">
+          <form method="post" action="{% url 'accounts:recurring_confirm' pk=item.pk %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-accent">
+              <i class="bi bi-check2 me-1"></i>تأیید
+            </button>
+          </form>
+          <a href="{% url 'accounts:recurring_edit' pk=item.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+            <i class="bi bi-pencil"></i>
+          </a>
+          <button type="button"
+                  class="btn btn-sm btn-outline-danger js-confirm-delete"
+                  data-url="{% url 'accounts:recurring_delete' pk=item.pk %}"
+                  data-title="رد و حذف «{{ item.title }}»؟"
+                  data-text="این مورد پیشنهادی حذف می‌شود."
+                  title="رد و حذف">
+            <i class="bi bi-x-lg"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<!-- خط‌زمان سررسیدهای ۳۰ روز آینده -->
+<div class="glass-card p-4 mb-4">
+  <h2 class="h6 fw-bold text-white mb-3">
+    <i class="bi bi-calendar2-event text-accent me-1"></i>خط‌زمان سررسیدهای ۳۰ روز آینده
+  </h2>
+  {% if upcoming_timeline %}
+  <div class="row g-3">
+    {% for entry in upcoming_timeline %}
+    {% with item=entry.item %}
+    <div class="col-md-6 col-xl-4">
+      <div class="p-3 rounded-4 border border-glass h-100 d-flex flex-column justify-content-between"
+           style="background: rgba(4, 20, 33, 0.55);">
+        <div>
+          <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <span class="badge {{ entry.badge_class }}">{{ entry.urgency_label }}</span>
+            <span class="x-small text-teal-muted" dir="ltr">{{ item.next_due|jdate }}</span>
+          </div>
+          <div class="fw-bold text-white">{{ item.title }}</div>
+          <div class="x-small text-teal-muted mb-2">
+            {{ item.get_kind_display }}{% if item.account %} • {{ item.account.title }}{% endif %}
+          </div>
+        </div>
+        <div class="d-flex align-items-center justify-content-between pt-2 border-top border-glass">
+          <span class="fw-bold {% if item.direction == 'in' %}text-success{% else %}text-danger{% endif %}">
+            {% if item.direction == 'in' %}+{% else %}−{% endif %}{{ item.amount|toman }}
+          </span>
+          <form method="post" action="{% url 'accounts:recurring_mark_paid' pk=item.pk %}" class="m-0">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-accent">
+              <i class="bi bi-check2-circle me-1"></i>
+              {% if item.direction == 'in' %}ثبت دریافت{% else %}ثبت پرداخت{% endif %}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+    {% endwith %}
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="text-center text-teal-muted small py-3">
+    در ۳۰ روز آینده هیچ سررسید ثبت‌شده‌ای وجود ندارد.
+  </div>
+  {% endif %}
+</div>
+
+<!-- جدول تعهدات و اقساط -->
+<div class="glass-card p-4 mb-4">
+  <h2 class="h6 fw-bold text-white mb-3">
+    <i class="bi bi-arrow-up-right-circle text-danger me-1"></i>تعهدات، اقساط، چک و اجاره ({{ expense_items|length }})
+  </h2>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle small mb-0">
+      <thead>
+        <tr class="text-teal-muted">
+          <th>عنوان و نوع</th>
+          <th>مبلغ دوره</th>
+          <th>تناوب و روز جلالی</th>
+          <th>سررسید بعدی</th>
+          <th>وضعیت</th>
+          <th class="text-end">عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in expense_items %}
+        <tr class="{% if not item.is_active %}opacity-50{% endif %}">
+          <td>
+            <div class="fw-semibold text-white">{{ item.title }}</div>
+            <div class="x-small text-teal-muted">
+              {{ item.get_kind_display }}
+              {% if item.account %} • {{ item.account.title }}{% endif %}
+              {% if item.remaining_count %} • {{ item.remaining_count }} دوره باقی‌مانده{% endif %}
+            </div>
+          </td>
+          <td class="fw-bold text-danger text-nowrap">{{ item.amount|toman }}</td>
+          <td class="text-nowrap">هر {{ item.interval_months }} ماه (روز {{ item.due_day|default:"—" }})</td>
+          <td class="text-nowrap" dir="ltr">{{ item.next_due|jdate }}</td>
+          <td>
+            {% if item.is_active %}
+              <span class="badge bg-success-subtle text-success">فعال</span>
+            {% else %}
+              <span class="badge bg-secondary-subtle text-secondary">متوقف</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            {% if item.is_active %}
+            <form method="post" action="{% url 'accounts:recurring_mark_paid' pk=item.pk %}" class="d-inline m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-accent" title="ثبت پرداخت این دوره و انتقال به ماه بعد">
+                <i class="bi bi-check2-circle"></i>
+              </button>
+            </form>
+            {% endif %}
+            <form method="post" action="{% url 'accounts:recurring_toggle' pk=item.pk %}" class="d-inline m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-glass" title="تغییر وضعیت فعال/غیرفعال">
+                <i class="bi {% if item.is_active %}bi-pause-circle{% else %}bi-play-circle text-accent{% endif %}"></i>
+              </button>
+            </form>
+            <a href="{% url 'accounts:recurring_edit' pk=item.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+              <i class="bi bi-pencil"></i>
+            </a>
+            <button type="button"
+                    class="btn btn-sm btn-outline-danger js-confirm-delete"
+                    data-url="{% url 'accounts:recurring_delete' pk=item.pk %}"
+                    data-title="حذف «{{ item.title }}»؟"
+                    data-text="تراکنش‌های ثبت‌شده قبلی باقی می‌مانند اما این تعهد از آینده حذف می‌شود."
+                    title="حذف">
+              <i class="bi bi-trash"></i>
+            </button>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-teal-muted py-4">تعهد تکراری ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- جدول درآمدهای تکراری -->
+<div class="glass-card p-4">
+  <h2 class="h6 fw-bold text-white mb-3">
+    <i class="bi bi-arrow-down-left-circle text-success me-1"></i>درآمدهای تکراری ({{ income_items|length }})
+  </h2>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle small mb-0">
+      <thead>
+        <tr class="text-teal-muted">
+          <th>عنوان و نوع</th>
+          <th>مبلغ دوره</th>
+          <th>تناوب و روز جلالی</th>
+          <th>سررسید بعدی</th>
+          <th>وضعیت</th>
+          <th class="text-end">عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in income_items %}
+        <tr class="{% if not item.is_active %}opacity-50{% endif %}">
+          <td>
+            <div class="fw-semibold text-white">{{ item.title }}</div>
+            <div class="x-small text-teal-muted">
+              {{ item.get_kind_display }}{% if item.account %} • {{ item.account.title }}{% endif %}
+            </div>
+          </td>
+          <td class="fw-bold text-success text-nowrap">{{ item.amount|toman }}</td>
+          <td class="text-nowrap">هر {{ item.interval_months }} ماه (روز {{ item.due_day|default:"—" }})</td>
+          <td class="text-nowrap" dir="ltr">{{ item.next_due|jdate }}</td>
+          <td>
+            {% if item.is_active %}
+              <span class="badge bg-success-subtle text-success">فعال</span>
+            {% else %}
+              <span class="badge bg-secondary-subtle text-secondary">متوقف</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            {% if item.is_active %}
+            <form method="post" action="{% url 'accounts:recurring_mark_paid' pk=item.pk %}" class="d-inline m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-accent" title="ثبت دریافت این دوره">
+                <i class="bi bi-check2-circle"></i>
+              </button>
+            </form>
+            {% endif %}
+            <form method="post" action="{% url 'accounts:recurring_toggle' pk=item.pk %}" class="d-inline m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-glass" title="تغییر وضعیت">
+                <i class="bi {% if item.is_active %}bi-pause-circle{% else %}bi-play-circle text-accent{% endif %}"></i>
+              </button>
+            </form>
+            <a href="{% url 'accounts:recurring_edit' pk=item.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+              <i class="bi bi-pencil"></i>
+            </a>
+            <button type="button"
+                    class="btn btn-sm btn-outline-danger js-confirm-delete"
+                    data-url="{% url 'accounts:recurring_delete' pk=item.pk %}"
+                    data-title="حذف «{{ item.title }}»؟"
+                    data-text="این درآمد تکراری از پیش‌بینی آینده حذف خواهد شد."
+                    title="حذف">
+              <i class="bi bi-trash"></i>
+            </button>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="text-center text-teal-muted py-4">درآمد تکراری ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
