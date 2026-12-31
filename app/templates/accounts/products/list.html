@@ -1,0 +1,153 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}کاتالوگ محصولات مالی | همزاد{% endblock %}
+{% block page_title %}کاتالوگ محصولات مالی{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">
+      <i class="bi bi-box-seam text-primary me-1"></i>
+      کاتالوگ محصولات مالی
+    </h4>
+    <p class="text-muted small mb-0">
+      وام‌ها، سپرده‌ها، صندوق‌ها و بیمه‌هایی که همزاد در شبیه‌سازی و موتور پیشنهاد از آن‌ها استفاده می‌کند.
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{% url 'accounts:recommendation_list' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-stars me-1"></i>پیشنهادهای هوشمند
+    </a>
+    <a href="{% url 'accounts:product_create' %}" class="btn btn-primary btn-sm">
+      <i class="bi bi-plus-lg me-1"></i>افزودن محصول جدید
+    </a>
+  </div>
+</div>
+
+<!-- نوار فیلتر -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body py-3">
+    <form method="get" class="row g-2 align-items-center">
+      <div class="col-md-5">
+        <input type="text" name="q" value="{{ q }}" class="form-control form-control-sm" placeholder="جست‌وجو در نام محصول یا ارائه‌دهنده...">
+      </div>
+      <div class="col-md-4">
+        <select name="kind" class="form-select form-select-sm">
+          <option value="">همهٔ انواع محصولات</option>
+          {% for val, label in kind_choices %}
+          <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3 d-flex gap-2">
+        <button type="submit" class="btn btn-sm btn-primary flex-grow-1">جست‌وجو</button>
+        <a href="{% url 'accounts:product_list' %}" class="btn btn-sm btn-outline-secondary">پاک</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light small">
+        <tr>
+          <th>نام محصول و ارائه‌دهنده</th>
+          <th>نوع</th>
+          <th class="text-center">نرخ / حق بیمه</th>
+          <th>بازهٔ مبلغ و مدت</th>
+          <th class="text-center">ریسک / پوشش</th>
+          <th class="text-center">وضعیت</th>
+          <th class="text-end">اقدام‌ها</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in product_rows %}
+        {% with p=row.product %}
+        <tr class="{% if not p.is_active %}opacity-50{% endif %}">
+          <td>
+            <div class="fw-bold">{{ p.name }}</div>
+            <div class="small text-muted">
+              {{ p.provider|default:"—" }}
+              {% if p.is_sponsored %}
+              <span class="badge bg-info-subtle text-info border border-info-subtle ms-1" title="{{ p.disclosure_note }}">
+                همکاری تبلیغاتی
+              </span>
+              {% endif %}
+            </div>
+          </td>
+          <td><span class="badge bg-light text-dark border">{{ p.get_kind_display }}</span></td>
+          <td class="text-center small">
+            {% if p.annual_rate is not None %}
+            <div class="fw-bold">{{ p.annual_rate }}٪ سالانه</div>
+            {% endif %}
+            {% if p.monthly_premium %}
+            <div class="text-primary">{{ p.monthly_premium|toman }} / ماه</div>
+            {% endif %}
+            {% if p.annual_rate is None and not p.monthly_premium %}—{% endif %}
+          </td>
+          <td class="small">
+            <div>
+              {% if p.min_amount %}{{ p.min_amount|toman }}{% else %}۰{% endif %}
+              تا
+              {% if p.max_amount %}{{ p.max_amount|toman }}{% else %}نامحدود{% endif %}
+            </div>
+            <div class="text-muted">
+              {% if p.max_months %}مدت: {{ p.min_months|default:1 }} تا {{ p.max_months }} ماه{% endif %}
+              {% if p.waiting_months %} · انتظار: {{ p.waiting_months }} ماه{% endif %}
+            </div>
+          </td>
+          <td class="text-center small">
+            <div>{{ p.get_risk_level_display }}</div>
+            {% if row.covered_labels %}
+            <div class="mt-1">
+              {% for lbl in row.covered_labels %}
+              <span class="badge bg-success-subtle text-success border border-success-subtle">{{ lbl }}</span>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </td>
+          <td class="text-center">
+            {% if p.is_active %}
+            <span class="badge bg-success-subtle text-success border border-success-subtle">فعال</span>
+            {% else %}
+            <span class="badge bg-secondary-subtle text-secondary border">غیرفعال</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            <a href="{% url 'accounts:product_edit' p.pk %}" class="btn btn-sm btn-outline-secondary" title="ویرایش">
+              <i class="bi bi-pencil"></i>
+            </a>
+            <form method="post" action="{% url 'accounts:product_toggle_active' p.pk %}" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-warning" title="{% if p.is_active %}غیرفعال کردن{% else %}فعال کردن{% endif %}">
+                <i class="bi {% if p.is_active %}bi-pause-circle{% else %}bi-play-circle{% endif %}"></i>
+              </button>
+            </form>
+            <form
+              method="post"
+              action="{% url 'accounts:product_delete' p.pk %}"
+              class="d-inline js-confirm-delete"
+              data-title="حذف محصول مالی"
+              data-text="آیا از حذف محصول «{{ p.name }}» مطمئن هستید؟"
+              data-confirm-text="بله، حذف شود"
+            >
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-danger" title="حذف">
+                <i class="bi bi-trash"></i>
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endwith %}
+        {% empty %}
+        <tr>
+          <td colspan="7" class="text-center text-muted py-4">محصولی یافت نشد.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

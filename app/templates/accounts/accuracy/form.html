@@ -1,0 +1,86 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}{% if is_edit %}ویرایش ارزیابی دقت{% else %}ثبت ارزیابی دقت{% endif %} | همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش ارزیابی دقت{% else %}ثبت دستی ارزیابی دقت{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="fw-bold mb-0">
+        <i class="bi bi-bullseye text-primary me-1"></i>
+        {% if is_edit %}
+        ویرایش ارزیابی ماه {{ audit.jalali_year }}/{{ audit.jalali_month|stringformat:"02d" }}
+        {% else %}
+        ثبت دستی ارزیابی دقت پیش‌بینی
+        {% endif %}
+      </h5>
+      <a href="{% url 'accounts:audit_list' %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-arrow-right me-1"></i>بازگشت به کارنامه
+      </a>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+      <div class="card-body p-4">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.jalali_year.id_for_label }}">{{ form.jalali_year.label }}</label>
+              {{ form.jalali_year }}
+              {% if form.jalali_year.errors %}<div class="text-danger small mt-1">{{ form.jalali_year.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.jalali_month.id_for_label }}">{{ form.jalali_month.label }}</label>
+              {{ form.jalali_month }}
+              {% if form.jalali_month.errors %}<div class="text-danger small mt-1">{{ form.jalali_month.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.scenario.id_for_label }}">{{ form.scenario.label }}</label>
+              {{ form.scenario }}
+            </div>
+
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.predicted_p10.id_for_label }}">{{ form.predicted_p10.label }}</label>
+              {{ form.predicted_p10 }}
+              {% if form.predicted_p10.errors %}<div class="text-danger small mt-1">{{ form.predicted_p10.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.predicted_p50.id_for_label }}">{{ form.predicted_p50.label }}</label>
+              {{ form.predicted_p50 }}
+              {% if form.predicted_p50.errors %}<div class="text-danger small mt-1">{{ form.predicted_p50.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="{{ form.predicted_p90.id_for_label }}">{{ form.predicted_p90.label }}</label>
+              {{ form.predicted_p90 }}
+              {% if form.predicted_p90.errors %}<div class="text-danger small mt-1">{{ form.predicted_p90.errors.0 }}</div>{% endif %}
+            </div>
+
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.actual_balance.id_for_label }}">{{ form.actual_balance.label }}</label>
+              {{ form.actual_balance }}
+              {% if form.actual_balance.errors %}<div class="text-danger small mt-1">{{ form.actual_balance.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.drift_reason.id_for_label }}">{{ form.drift_reason.label }}</label>
+              {{ form.drift_reason }}
+              {% if form.drift_reason.errors %}<div class="text-danger small mt-1">{{ form.drift_reason.errors.0 }}</div>{% endif %}
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end gap-2 mt-4">
+            <a href="{% url 'accounts:audit_list' %}" class="btn btn-outline-secondary">انصراف</a>
+            <button type="submit" class="btn btn-primary px-4">
+              <i class="bi bi-check-lg me-1"></i>ذخیره ارزیابی
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

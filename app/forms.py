@@ -21,11 +21,18 @@ from .models import (
     Consent,
     DataSource,
     Direction,
+    FinancialProduct,
     FinancialProfile,
+    ForecastAudit,
     Goal,
+    LifeEvent,
+    LifeEventKind,
     MerchantRule,
+    PurchaseCheck,
     RecurringItem,
     RiskLevel,
+    Scenario,
+    ScenarioAction,
     Transaction,
     User,
     normalize_persian,
@@ -1132,119 +1139,3 @@ class ScenarioForm(forms.ModelForm):
         if val < 0 or val > 200:
             raise forms.ValidationError("نرخ تورم سالانه باید بین ۰ تا ۲۰۰ درصد باشد.")
         return val
-
-
-class ScenarioActionForm(forms.ModelForm):
-    amount = TomanField(
-        label="مبلغ اقدام (تومان)",
-        required=False,
-        min_value=0,
-    )
-
-    class Meta:
-        model = ScenarioAction
-        fields = ["action_type", "product", "title", "amount", "months", "start_after_months"]
-        widgets = {
-            "action_type": forms.Select(attrs={"class": "form-select js-action-type"}),
-            "product": forms.Select(attrs={"class": "form-select js-action-product"}),
-            "title": forms.TextInput(
-                attrs={
-                    "class": "form-control",
-                    "placeholder": "مثلاً وام سپرده‌گذاری ۴ ماهه یا بیمه عمر",
-                }
-            ),
-            "months": forms.NumberInput(
-                attrs={"class": "form-control js-action-months", "dir": "ltr", "min": 0, "max": 240}
-            ),
-            "start_after_months": forms.NumberInput(
-                attrs={"class": "form-control js-action-start", "dir": "ltr", "min": 0, "max": 60}
-            ),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["product"].queryset = FinancialProduct.objects.filter(is_active=True).order_by("kind", "name")
-        self.fields["product"].required = False
-        self.fields["product"].empty_label = "— اقدام سفارشی (بدون محصول کاتالوگ) —"
-        self.fields["title"].required = False
-
-    def clean_amount(self):
-        return self.cleaned_data.get("amount") or 0
-
-    def clean(self):
-        cd = super().clean()
-        action_type = cd.get("action_type")
-        product = cd.get("product")
-        amount = cd.get("amount") or 0
-        months = cd.get("months") or 0
-
-        # پر کردن هوشمند عنوان از نام محصول در صورت خالی بودن
-        if not (cd.get("title") or "").strip() and product:
-            cd["title"] = product.name[:80]
-
-        # در حالت بیمه، اگر مبلغ صفر بود از حق بیمهٔ محصول استفاده شود
-        if action_type == ScenarioAction.ActionType.INSURANCE and amount == 0 and product and product.monthly_premium:
-            cd["amount"] = product.monthly_premium
-            amount = cd["amount"]
-
-        if amount <= 0:
-            self.add_error("amount", "مبلغ اقدام باید بزرگ‌تر از صفر باشد.")
-
-        if action_type in (ScenarioAction.ActionType.LOAN, ScenarioAction.ActionType.DEPOSIT) and months <= 0:
-            if product and product.max_months:
-                cd["months"] = product.max_months
-            else:
-                self.add_error("months", "برای وام و سپرده، مدت به ماه باید حداقل ۱ باشد.")
-
-        return cd
-
-
-class LifeEventForm(forms.ModelForm):
-    date = PersianJalaliDateField(
-        label="تاریخ وقوع رویداد",
-        widget=jalali_text_widget(placeholder="مثلاً 1405/10/15"),
-    )
-    one_time_amount = TomanField(
-        label="اثر مالی یک‌باره (تومان — هزینه را با علامت منفی وارد کنید)",
-        required=False,
-        allow_negative=True,
-    )
-    monthly_amount = TomanField(
-        label="اثر مالی ماهانه (تومان — هزینه یا افت درآمد را منفی وارد کنید)",
-        required=False,
-        allow_negative=True,
-    )
-
-    class Meta:
-        model = LifeEvent
-        fields = ["kind", "date", "one_time_amount", "monthly_amount", "duration_months"]
-        widgets = {
-            "kind": forms.Select(attrs={"class": "form-select"}),
-            "duration_months": forms.NumberInput(
-                attrs={
-                    "class": "form-control",
-                    "dir": "ltr",
-                    "min": 1,
-                    "max": 120,
-                    "placeholder": "خالی = دائمی تا پایان افق",
-                }
-            ),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["duration_months"].required = False
-
-    def clean_one_time_amount(self):
-        return self.cleaned_data.get("one_time_amount") or 0
-
-    def clean_monthly_amount(self):
-        return self.cleaned_data.get("monthly_amount") or 0
-
-    def clean(self):
-        cd = super().clean()
-        if (cd.get("one_time_amount") or 0) == 0 and (cd.get("monthly_amount") or 0) == 0:
-            raise forms.ValidationError(
-                "حداقل یکی از فیلدهای «اثر مالی یک‌باره» یا «اثر مالی ماهانه» باید غیرصفر باشد."
-            )
-        return cd
