@@ -41,9 +41,9 @@ INSTALLED_APPS = [
     'jalali_date',
 ]
 AUTH_USER_MODEL = 'app.User'
-LOGIN_URL = 'app:otp_request'
-LOGIN_REDIRECT_URL = 'app:dashboard'
-LOGOUT_REDIRECT_URL = 'app:landing'
+LOGIN_URL = 'accounts:start'
+LOGIN_REDIRECT_URL = 'accounts:dashboard'
+LOGOUT_REDIRECT_URL = 'accounts:landing'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -79,7 +79,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
-                'hamzad.context_processors.hamzad_globals',
+                'app.context_processors.hamzad_globals',
             ],
         },
     },
