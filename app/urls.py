@@ -49,6 +49,24 @@ urlpatterns = [
     path("rules/<int:pk>/edit/", views.rule_edit_view, name="rule_edit"),
     path("rules/<int:pk>/delete/", views.rule_delete_view, name="rule_delete"),
     path("rules/test/", views.rule_test_api_view, name="rule_test_api"),
+    # --- گام ۴: تراکنش‌ها، صف «برای چه بود؟» و مرکز ورود داده ---
+    path("transactions/", views.transaction_list_view, name="transaction_list"),
+    path("transactions/create/", views.transaction_create_view, name="transaction_create"),
+    path("transactions/<int:pk>/edit/", views.transaction_edit_view, name="transaction_edit"),
+    path("transactions/<int:pk>/delete/", views.transaction_delete_view, name="transaction_delete"),
+    path("transactions/<int:pk>/toggle-transfer/", views.transaction_toggle_transfer_view, name="transaction_toggle_transfer"),
+
+    path("transactions/review/", views.transaction_review_list_view, name="transaction_review"),
+    path("transactions/review/<int:pk>/resolve/", views.transaction_review_resolve_view, name="transaction_review_resolve"),
+
+    path("import/", views.import_center_view, name="import_center"),
+    path("import/sms/", views.import_sms_view, name="import_sms"),
+    path("import/bank-api/<int:account_id>/", views.import_bank_api_view, name="import_bank_api"),
+    path("import/csv/", views.import_csv_view, name="import_csv"),
+    path("import/csv/sample/", views.import_sample_csv_view, name="import_sample_csv"),
+    path("import/raw/<int:pk>/retry/", views.raw_record_retry_view, name="raw_record_retry"),
+    path("import/raw/<int:pk>/ignore/", views.raw_record_ignore_view, name="raw_record_ignore"),
+    path("import/raw/<int:pk>/delete/", views.raw_record_delete_view, name="raw_record_delete"),
 # --- گام ۵: اقساط و تعهدات، بودجه ماه جلالی و هدف‌های مالی ---
     path("planning/recurring/", views.recurring_list_view, name="recurring_list"),
     path("planning/recurring/create/", views.recurring_create_view, name="recurring_create"),

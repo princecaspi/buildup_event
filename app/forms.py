@@ -761,6 +761,206 @@ class MerchantRuleForm(forms.ModelForm):
                     f"قانونی با نشانهٔ «{keyword}» و همین جهت تراکنش قبلاً ثبت شده است."
                 )
         return cd
+# ==================== فرم‌های گام ۴: تراکنش‌ها، فیلتر جلالی و ورود داده ====================
+
+
+JALALI_MONTH_CHOICES = [
+    ("", "همهٔ ماه‌ها"),
+    ("1", "فروردین"),
+    ("2", "اردیبهشت"),
+    ("3", "خرداد"),
+    ("4", "تیر"),
+    ("5", "مرداد"),
+    ("6", "شهریور"),
+    ("7", "مهر"),
+    ("8", "آبان"),
+    ("9", "آذر"),
+    ("10", "دی"),
+    ("11", "بهمن"),
+    ("12", "اسفند"),
+]
+
+
+class TransactionForm(forms.ModelForm):
+    amount = TomanField(label="مبلغ (تومان)", min_value=10)
+    occurred_date = PersianJalaliDateField(
+        label="تاریخ تراکنش",
+        widget=jalali_text_widget(placeholder="مثلاً 1405/09/15"),
+    )
+    occurred_time = forms.TimeField(
+        label="ساعت",
+        required=False,
+        widget=forms.TimeInput(attrs={"class": "form-control", "type": "time", "dir": "ltr"}),
+    )
+    learn_rule = forms.BooleanField(
+        label="این الگو را برای دفعهٔ بعد یاد بگیر (ثبت قانون پذیرنده)",
+        required=False,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+
+    class Meta:
+        model = Transaction
+        fields = [
+            "account",
+            "direction",
+            "amount",
+            "category",
+            "merchant",
+            "description",
+            "note",
+            "is_internal_transfer",
+        ]
+        widgets = {
+            "account": forms.Select(attrs={"class": "form-select"}),
+            "direction": forms.Select(attrs={"class": "form-select"}),
+            "category": forms.Select(attrs={"class": "form-select"}),
+            "merchant": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً اسنپ فود، افق کوروش..."}),
+            "description": forms.TextInput(attrs={"class": "form-control", "placeholder": "شرح کوتاه تراکنش"}),
+            "note": forms.TextInput(attrs={"class": "form-control", "placeholder": "یادداشت شخصی (اختیاری)"}),
+            "is_internal_transfer": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields["account"].queryset = BankAccount.objects.filter(user=user).order_by("-status", "title")
+        self.fields["category"].queryset = Category.objects.all().order_by("direction", "name")
+        self.fields["category"].required = False
+        self.fields["category"].empty_label = "— تشخیص خودکار همزاد —"
+
+        if self.instance and self.instance.pk and self.instance.occurred_at:
+            local_dt = timezone.localtime(self.instance.occurred_at)
+            self.fields["occurred_date"].initial = local_dt.date()
+            self.fields["occurred_time"].initial = local_dt.strftime("%H:%M")
+        else:
+            now_local = timezone.localtime()
+            self.fields["occurred_date"].initial = now_local.date()
+            self.fields["occurred_time"].initial = now_local.strftime("%H:%M")
+
+    def clean(self):
+        cd = super().clean()
+        d = cd.get("occurred_date")
+        t = cd.get("occurred_time")
+        if d:
+            t = t or timezone.localtime().time().replace(second=0, microsecond=0)
+            dt = datetime.datetime.combine(d, t)
+            if timezone.is_naive(dt):
+                dt = timezone.make_aware(dt)
+            cd["occurred_at"] = dt
+        return cd
+
+
+class TransactionFilterForm(forms.Form):
+    q = forms.CharField(
+        label="جست‌وجو",
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control form-control-sm", "placeholder": "پذیرنده، شرح یا یادداشت..."}),
+    )
+    jyear = forms.ChoiceField(
+        label="سال جلالی",
+        required=False,
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    jmonth = forms.ChoiceField(
+        label="ماه جلالی",
+        choices=JALALI_MONTH_CHOICES,
+        required=False,
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    date_from = PersianJalaliDateField(
+        label="از تاریخ",
+        required=False,
+        widget=jalali_text_widget(extra_class="form-control form-control-sm", placeholder="از تاریخ"),
+    )
+    date_to = PersianJalaliDateField(
+        label="تا تاریخ",
+        required=False,
+        widget=jalali_text_widget(extra_class="form-control form-control-sm", placeholder="تا تاریخ"),
+    )
+    account = forms.ModelChoiceField(
+        label="حساب",
+        queryset=BankAccount.objects.none(),
+        required=False,
+        empty_label="همهٔ حساب‌ها",
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    category = forms.ModelChoiceField(
+        label="دسته‌بندی",
+        queryset=Category.objects.all().order_by("direction", "name"),
+        required=False,
+        empty_label="همهٔ دسته‌ها",
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    direction = forms.ChoiceField(
+        label="جهت",
+        choices=[("", "همه")] + list(Direction.choices),
+        required=False,
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    needs_review_only = forms.BooleanField(
+        label="فقط نیازمند تأیید",
+        required=False,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+    hide_transfers = forms.BooleanField(
+        label="مخفی کردن انتقال داخلی",
+        required=False,
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        cur_y = jdatetime.date.fromgregorian(date=timezone.localdate()).year
+        self.fields["jyear"].choices = [("", "همهٔ سال‌ها")] + [(str(y), str(y)) for y in range(cur_y + 1, cur_y - 5, -1)]
+        if user is not None:
+            self.fields["account"].queryset = BankAccount.objects.filter(user=user).order_by("title")
+
+    def clean(self):
+        cd = super().clean()
+        a, b = cd.get("date_from"), cd.get("date_to")
+        if a and b and a > b:
+            self.add_error("date_to", "تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.")
+        return cd
+
+
+class SmsImportForm(forms.Form):
+    account = forms.ModelChoiceField(
+        label="حساب مقصد",
+        queryset=BankAccount.objects.none(),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    raw_messages = forms.CharField(
+        label="متن پیامک‌های بانکی",
+        widget=forms.Textarea(
+            attrs={
+                "class": "form-control",
+                "rows": 7,
+                "placeholder": "یک یا چند پیامک بانکی را اینجا بچسبانید (بین هر دو پیامک یک خط خالی بگذارید)...",
+            }
+        ),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields["account"].queryset = BankAccount.objects.filter(user=user).order_by("-status", "title")
+
+
+class CsvImportForm(forms.Form):
+    account = forms.ModelChoiceField(
+        label="حساب مقصد",
+        queryset=BankAccount.objects.none(),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    csv_file = forms.FileField(
+        label="فایل صورت‌حساب (CSV)",
+        widget=forms.ClearableFileInput(attrs={"class": "form-control", "accept": ".csv,text/csv"}),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields["account"].queryset = BankAccount.objects.filter(user=user).order_by("-status", "title")
 
     # ==================== فرم‌های گام ۵: اقساط و تعهدات تکراری، بودجه و هدف‌ها ====================
 

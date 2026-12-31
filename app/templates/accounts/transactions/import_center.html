@@ -1,0 +1,222 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}مرکز ورود داده — همزاد{% endblock %}
+{% block page_title %}مرکز ورود داده (پیامک، API بانک، صورت‌حساب){% endblock %}
+
+{% block content %}
+<div class="glass-card p-3 p-md-4 mb-4">
+  <!-- تب‌های ۳ منبع ورود داده -->
+  <ul class="nav nav-pills gap-2 mb-4 pb-3 border-bottom border-glass">
+    <li class="nav-item">
+      <a class="nav-link {% if active_tab == 'sms' %}active bg-success text-dark fw-bold{% else %}text-white btn-glass{% endif %}"
+         href="?tab=sms">
+        <i class="bi bi-chat-left-text me-1"></i>۱. چسباندن پیامک بانکی
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link {% if active_tab == 'api' %}active bg-success text-dark fw-bold{% else %}text-white btn-glass{% endif %}"
+         href="?tab=api">
+        <i class="bi bi-bank me-1"></i>۲. شبیه‌ساز API بانک
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link {% if active_tab == 'csv' %}active bg-success text-dark fw-bold{% else %}text-white btn-glass{% endif %}"
+         href="?tab=csv">
+        <i class="bi bi-file-earmark-spreadsheet me-1"></i>۳. بارگذاری صورت‌حساب (CSV)
+      </a>
+    </li>
+  </ul>
+
+  {% if not user_accounts %}
+    <div class="alert alert-warning small">
+      برای ورود داده ابتدا باید حداقل یک حساب بانکی بسازید.
+      <a href="{% url 'accounts:account_create' %}" class="fw-bold text-dark">ساخت حساب جدید</a>
+    </div>
+  {% elif active_tab == 'sms' %}
+    <!-- تب ۱: پیامک -->
+    <form method="post" action="{% url 'accounts:import_sms' %}">
+      {% csrf_token %}
+      <div class="row g-3 mb-3">
+        <div class="col-md-5">
+          <label class="form-label small text-teal-muted">{{ sms_form.account.label }}</label>
+          {{ sms_form.account }}
+        </div>
+        <div class="col-md-7 d-flex align-items-end justify-content-md-end">
+          <button type="button" id="fill-sample-sms" class="btn btn-glass btn-sm">
+            <i class="bi bi-magic text-accent me-1"></i>درج ۳ پیامک نمونه برای تست دمو
+          </button>
+        </div>
+        <div class="col-12">
+          <label class="form-label small text-teal-muted">{{ sms_form.raw_messages.label }}</label>
+          {{ sms_form.raw_messages }}
+          <div class="x-small text-teal-muted mt-1">
+            پشتیبانی خودکار از ریال و تومان، استخراج مانده حساب، تاریخ جلالی و حذف تکراری با اثر انگشت پیامک.
+          </div>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-accent px-4">
+        <i class="bi bi-cpu me-1"></i>پردازش و ثبت پیامک‌ها
+      </button>
+    </form>
+
+  {% elif active_tab == 'api' %}
+    <!-- تب ۲: شبیه‌ساز API بانک -->
+    <p class="small text-teal-muted mb-3">
+      در نسخهٔ دمو می‌توانید با کلیک روی هر حساب، دریافت خودکار گردش حساب از شبیه‌ساز API بانک را اجرا کنید.
+      تراکنش‌های تکراری با پیامک‌های قبلی به‌صورت خودکار <strong>ادغام (Merge)</strong> می‌شوند و دو بار حساب نمی‌شوند.
+    </p>
+    <div class="row g-3">
+      {% for acc in user_accounts %}
+      <div class="col-md-6">
+        <div class="p-3 rounded-4 border border-glass d-flex align-items-center justify-content-between gap-2"
+             style="background: rgba(4, 20, 33, 0.55);">
+          <div>
+            <div class="fw-bold text-white">{{ acc.title }}</div>
+            <div class="x-small text-teal-muted">
+              {{ acc.bank_name|default:acc.get_kind_display }} • موجودی: {{ acc.balance|toman }}
+            </div>
+            <div class="x-small text-teal-muted">آخرین همگام‌سازی: <span dir="ltr">{{ acc.last_synced_at|jdatetime }}</span></div>
+          </div>
+          {% if acc.kind == 'cash' %}
+            <span class="badge bg-secondary-subtle text-secondary">فقط دستی</span>
+          {% else %}
+            <form method="post" action="{% url 'accounts:import_bank_api' account_id=acc.pk %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-accent btn-sm text-nowrap">
+                <i class="bi bi-arrow-repeat me-1"></i>دریافت از API
+              </button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+  {% elif active_tab == 'csv' %}
+    <!-- تب ۳: فایل صورت‌حساب CSV -->
+    <form method="post" action="{% url 'accounts:import_csv' %}" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="row g-3 mb-3">
+        <div class="col-md-5">
+          <label class="form-label small text-teal-muted">{{ csv_form.account.label }}</label>
+          {{ csv_form.account }}
+        </div>
+        <div class="col-md-7">
+          <label class="form-label small text-teal-muted">{{ csv_form.csv_file.label }}</label>
+          {{ csv_form.csv_file }}
+        </div>
+      </div>
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <a href="{% url 'accounts:import_sample_csv' %}" class="btn btn-glass btn-sm">
+          <i class="bi bi-download me-1"></i>دانلود فایل CSV نمونه (با تاریخ جلالی)
+        </a>
+        <button type="submit" class="btn btn-accent px-4">
+          <i class="bi bi-upload me-1"></i>بارگذاری و پردازش صورت‌حساب
+        </button>
+      </div>
+    </form>
+  {% endif %}
+</div>
+
+<!-- تاریخچه داده‌های خام (RawRecord) -->
+<div class="glass-card p-3 p-md-4">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h2 class="h6 fw-bold text-white mb-0">تاریخچهٔ رکوردهای خام دریافتی (۵۰ مورد اخیر)</h2>
+    <span class="x-small text-teal-muted">شفافیت کامل ادغام منابع و خطاهای احتمالی</span>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-hover align-middle small mb-0">
+      <thead>
+        <tr class="text-teal-muted">
+          <th>زمان</th>
+          <th>حساب و منبع</th>
+          <th>متن خام / خطا</th>
+          <th>وضعیت</th>
+          <th class="text-end">عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rec in raw_records %}
+        <tr>
+          <td class="text-nowrap" dir="ltr">{{ rec.created_at|jdatetime }}</td>
+          <td class="text-nowrap">
+            <div class="text-white">{{ rec.account.title }}</div>
+            <span class="badge bg-dark border border-glass text-teal-muted">{{ rec.get_source_display }}</span>
+          </td>
+          <td>
+            <div class="text-truncate" style="max-width: 340px;" title="{{ rec.raw_text }}">
+              {{ rec.raw_text|default:"—" }}
+            </div>
+            {% if rec.error %}
+              <div class="x-small text-danger mt-1"><i class="bi bi-exclamation-circle me-1"></i>{{ rec.error }}</div>
+            {% endif %}
+          </td>
+          <td class="text-nowrap">
+            {% if rec.status == 'processed' %}
+              <span class="badge bg-success-subtle text-success">ثبت شده</span>
+            {% elif rec.status == 'merged' %}
+              <span class="badge bg-info-subtle text-info">ادغام شده (بدون تکرار)</span>
+            {% elif rec.status == 'failed' %}
+              <span class="badge bg-danger-subtle text-danger">ناموفق</span>
+            {% elif rec.status == 'ignored' %}
+              <span class="badge bg-secondary-subtle text-secondary">نادیده</span>
+            {% else %}
+              <span class="badge bg-warning-subtle text-warning">در انتظار</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            {% if rec.status == 'failed' or rec.status == 'pending' %}
+              <form method="post" action="{% url 'accounts:raw_record_retry' pk=rec.pk %}" class="d-inline m-0">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-glass" title="تلاش مجدد">
+                  <i class="bi bi-arrow-clockwise text-accent"></i>
+                </button>
+              </form>
+              <form method="post" action="{% url 'accounts:raw_record_ignore' pk=rec.pk %}" class="d-inline m-0">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-glass" title="نادیده گرفتن">
+                  <i class="bi bi-eye-slash"></i>
+                </button>
+              </form>
+            {% endif %}
+            <button type="button"
+                    class="btn btn-sm btn-outline-danger js-confirm-delete"
+                    data-url="{% url 'accounts:raw_record_delete' pk=rec.pk %}"
+                    data-title="حذف این رکورد خام؟"
+                    data-text="فقط سابقهٔ متن خام پاک می‌شود و تراکنش ثبت‌شده دست‌نخورده می‌ماند."
+                    title="حذف">
+              <i class="bi bi-trash"></i>
+            </button>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="5" class="text-center text-teal-muted py-4">هنوز رکورد خامی از پیامک، API یا فایل ثبت نشده است.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const fillBtn = document.getElementById("fill-sample-sms");
+  const textarea = document.querySelector('textarea[name="raw_messages"]');
+  if (!fillBtn || !textarea) return;
+
+  fillBtn.addEventListener("click", function () {
+    textarea.value = [
+      "بلوبانک\nبرداشت 1,450,000 تومان\nبابت خرید از اسنپ فود\nمانده: 83,550,000 تومان\n1405/09/12 20:30",
+      "بانک ملت\nواریز مبلغ 3,500,000 تومان\nبابت تسویه پروژه طراحی\nموجودی: 87,050,000 تومان",
+      "انتقال کارت به کارت 850,000 تومان به شماره 6219-8610\nمانده: 86,200,000 تومان"
+    ].join("\n\n");
+    window.HamzadUI.toast("info", "۳ پیامک نمونه آماده شد؛ روی «پردازش و ثبت» کلیک کنید.");
+  });
+});
+</script>
+{% endblock %}
