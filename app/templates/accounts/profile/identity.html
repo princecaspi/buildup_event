@@ -1,0 +1,110 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}مشخصات هویتی — همزاد{% endblock %}
+{% block page_title %}پروفایل کاربری و حریم خصوصی{% endblock %}
+
+{% block content %}
+<div class="glass-card p-3 p-md-4">
+  {% include "accounts/profile/_tabs.html" %}
+
+  <form method="post" novalidate class="js-auto-bs-form">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      <div class="alert alert-danger small">{{ form.non_field_errors|join:" " }}</div>
+    {% endif %}
+
+    <div class="row g-3 mb-4">
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">شماره موبایل</label>
+        <input type="text" class="form-control" value="{{ user.phone }}" dir="ltr" disabled>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.first_name.label }}</label>
+        {{ form.first_name }}
+        {% if form.first_name.errors %}<div class="text-danger x-small mt-1">{{ form.first_name.errors|join:" " }}</div>{% endif %}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.last_name.label }}</label>
+        {{ form.last_name }}
+        {% if form.last_name.errors %}<div class="text-danger x-small mt-1">{{ form.last_name.errors|join:" " }}</div>{% endif %}
+      </div>
+
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.email.label }}</label>
+        {{ form.email }}
+        {% if form.email.errors %}<div class="text-danger x-small mt-1">{{ form.email.errors|join:" " }}</div>{% endif %}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.national_code.label }}</label>
+        {{ form.national_code }}
+        {% if form.national_code.errors %}<div class="text-danger x-small mt-1">{{ form.national_code.errors|join:" " }}</div>{% endif %}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.birth_date.label }}</label>
+        {{ form.birth_date }}
+        {% if form.birth_date.errors %}<div class="text-danger x-small mt-1">{{ form.birth_date.errors|join:" " }}</div>{% endif %}
+      </div>
+
+      <div class="col-md-3">
+        <label class="form-label small text-teal-muted">{{ form.gender.label }}</label>
+        {{ form.gender }}
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-teal-muted">{{ form.education.label }}</label>
+        {{ form.education }}
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-teal-muted">{{ form.field_of_study.label }}</label>
+        {{ form.field_of_study }}
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-teal-muted">{{ form.job.label }}</label>
+        {{ form.job }}
+      </div>
+
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.province.label }}</label>
+        {{ form.province }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.city.label }}</label>
+        {{ form.city }}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small text-teal-muted">{{ form.postal_code.label }}</label>
+        {{ form.postal_code }}
+        {% if form.postal_code.errors %}<div class="text-danger x-small mt-1">{{ form.postal_code.errors|join:" " }}</div>{% endif %}
+      </div>
+
+      <div class="col-12">
+        <label class="form-label small text-teal-muted">{{ form.address.label }}</label>
+        {{ form.address }}
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-end">
+      <button type="submit" class="btn btn-accent px-4">
+        <i class="bi bi-check2-circle me-1"></i>ذخیره مشخصات هویتی
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// اعمال خودکار کلاس‌های Bootstrap به فیلدهای ProfileForm موجود بدون تغییر در ساختار RegisterForm
+document.addEventListener("DOMContentLoaded", function () {
+  document.querySelectorAll(".js-auto-bs-form input, .js-auto-bs-form textarea").forEach((el) => {
+    if (el.type !== "hidden" && el.type !== "checkbox" && el.type !== "radio") {
+      el.classList.add("form-control");
+    }
+    if (el.hasAttribute("data-jdp")) {
+      el.classList.add("jalali-date-picker");
+    }
+  });
+  document.querySelectorAll(".js-auto-bs-form select").forEach((el) => el.classList.add("form-select"));
+});
+</script>
+{% endblock %}

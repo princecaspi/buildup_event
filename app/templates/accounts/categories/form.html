@@ -1,0 +1,73 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}{% if is_edit %}ویرایش دسته‌بندی{% else %}افزودن دسته‌بندی{% endif %} — همزاد{% endblock %}
+{% block page_title %}{% if is_edit %}ویرایش دسته‌بندی «{{ category.name }}»{% else %}افزودن دسته‌بندی جدید{% endif %}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-lg-7">
+    <div class="glass-card p-4 p-md-5">
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+          <div class="alert alert-danger small">{{ form.non_field_errors|join:" " }}</div>
+        {% endif %}
+
+        <div class="row g-3 mb-4">
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.name.label }}</label>
+            {{ form.name }}
+            {% if form.name.errors %}<div class="text-danger x-small mt-1">{{ form.name.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.direction.label }}</label>
+            {{ form.direction }}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.parent.label }}</label>
+            {{ form.parent }}
+            {% if form.parent.errors %}<div class="text-danger x-small mt-1">{{ form.parent.errors|join:" " }}</div>{% endif %}
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small text-teal-muted">{{ form.icon.label }}</label>
+            <div class="input-group">
+              <span class="input-group-text bg-dark border-glass text-accent" id="icon-preview-box">
+                <i class="bi bi-tag" id="icon-preview"></i>
+              </span>
+              {{ form.icon }}
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="form-check form-switch mt-2">
+              {{ form.is_essential }}
+              <label class="form-check-label small text-white" for="{{ form.is_essential.id_for_label }}">
+                این دسته ضروری است (در محاسبهٔ صندوق اضطراری و تفکیک خرج‌های قابل اصلاح در جهان‌های موازی مؤثر است)
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between">
+          <a href="{% url 'accounts:category_list' %}" class="btn btn-glass px-4">بازگشت</a>
+          <button type="submit" class="btn btn-accent px-4">
+            <i class="bi bi-check2-circle me-1"></i>{% if is_edit %}ذخیره تغییرات{% else %}ایجاد دسته‌بندی{% endif %}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const sel = document.querySelector(".js-icon-select");
+  const icon = document.getElementById("icon-preview");
+  if (!sel || !icon) return;
+  const update = () => { icon.className = "bi " + (sel.value || "bi-tag"); };
+  sel.addEventListener("change", update);
+  update();
+});
+</script>
+{% endblock %}

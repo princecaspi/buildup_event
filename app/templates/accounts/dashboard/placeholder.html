@@ -1,0 +1,51 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}داشبورد — همزاد{% endblock %}
+{% block page_title %}داشبورد صبحگاهی{% endblock %}
+
+{% block content %}
+<div class="glass-card p-4 mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div>
+      <h2 class="h5 fw-bold text-white mb-1">سلام {{ user.first_name|default:user.phone }}!</h2>
+      <p class="small text-teal-muted mb-0">
+        گام ۲ با موفقیت فعال است. نمای کامل داشبورد صبحگاهی در گام ۹ جایگزین این صفحه می‌شود.
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'accounts:profile' %}" class="btn btn-glass">مشخصات هویتی</a>
+      <a href="{% url 'accounts:consents' %}" class="btn btn-accent">
+        <i class="bi bi-shield-lock me-1"></i>مدیریت رضایت‌ها
+      </a>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-md-3">
+    <div class="glass-card p-3">
+      <div class="x-small text-teal-muted">مجموع موجودی حساب‌ها</div>
+      <div class="fs-5 fw-bold text-accent mt-1">{{ total_balance|toman }}</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="glass-card p-3">
+      <div class="x-small text-teal-muted">تعداد حساب‌ها</div>
+      <div class="fs-5 fw-bold text-white mt-1">{{ accounts_count }} حساب</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="glass-card p-3">
+      <div class="x-small text-teal-muted">هدف‌های مالی</div>
+      <div class="fs-5 fw-bold text-white mt-1">{{ goals_count }} هدف</div>
+    </div>
+  </div>
+  <div class="col-md-3">
+    <div class="glass-card p-3">
+      <div class="x-small text-teal-muted">رضایت‌های فعال</div>
+      <div class="fs-5 fw-bold text-white mt-1">{{ active_consents_count }} دسترسی</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

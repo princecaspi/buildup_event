@@ -1,6 +1,9 @@
+
+
 import datetime
 from decimal import Decimal
 import re
+import secrets
 
 import jdatetime
 from jalali_date.fields import JalaliDateField
@@ -8,10 +11,23 @@ from jalali_date.fields import JalaliDateField
 from django import forms
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.forms import formset_factory
 from django.utils import timezone
+from django.utils.text import slugify
 
-from .models import User
-
+from .models import (
+    BankAccount,
+    Category,
+    Consent,
+    DataSource,
+    Direction,
+    FinancialProfile,
+    Goal,
+    MerchantRule,
+    RiskLevel,
+    User,
+    normalize_persian,
+)
 FA = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 MONEY_CLEAN_RE = re.compile(r"[,٬،\s_]")
 
@@ -198,3 +214,547 @@ class RegisterForm(ProfileForm):
                 validate_password(p2, self.instance)
             except forms.ValidationError as error:
                 self.add_error("password2", error)
+
+
+# ==================== فرم‌های گام ۲: ویزارد شروع کار و پروفایل مالی ====================
+
+
+class OnboardingStep1Form(forms.Form):
+    first_name = forms.CharField(
+        label="نام",
+        max_length=50,
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً سارا"}),
+    )
+    last_name = forms.CharField(
+        label="نام خانوادگی",
+        max_length=50,
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً رضایی"}),
+    )
+    consents = forms.MultipleChoiceField(
+        label="رضایت‌های دسترسی",
+        choices=Consent.Kind.choices,
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+
+class FinancialProfileForm(forms.ModelForm):
+    monthly_income = TomanField(
+        label="درآمد ماهانه تقریبی (تومان)",
+        required=False,
+        min_value=0,
+    )
+
+    class Meta:
+        model = FinancialProfile
+        fields = [
+            "marital_status",
+            "dependents",
+            "housing",
+            "city_tier",
+            "employment",
+            "monthly_income",
+            "risk_level",
+            "emergency_months_target",
+        ]
+        widgets = {
+            "marital_status": forms.Select(attrs={"class": "form-select"}),
+            "dependents": forms.NumberInput(attrs={"class": "form-control", "min": 0, "max": 20}),
+            "housing": forms.Select(attrs={"class": "form-select"}),
+            "city_tier": forms.Select(attrs={"class": "form-select"}),
+            "employment": forms.Select(attrs={"class": "form-select"}),
+            "risk_level": forms.RadioSelect(choices=RiskLevel.choices),
+            "emergency_months_target": forms.NumberInput(attrs={"class": "form-control", "min": 1, "max": 24}),
+        }
+
+    def clean_monthly_income(self):
+        return self.cleaned_data.get("monthly_income") or 0
+
+
+class OnboardingAccountForm(forms.Form):
+    title = forms.CharField(
+        label="عنوان حساب",
+        max_length=60,
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً حساب حقوقی بلوبانک"}),
+    )
+    bank_name = forms.CharField(
+        label="نام بانک",
+        max_length=50,
+        required=False,
+        widget=forms.TextInput(attrs={"class": "form-control", "placeholder": "بلوبانک، ملی، ملت..."}),
+    )
+    last4 = forms.CharField(
+        label="۴ رقم آخر کارت/حساب",
+        max_length=4,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control text-center", "dir": "ltr", "maxlength": "4", "placeholder": "4821"}
+        ),
+    )
+    kind = forms.ChoiceField(
+        label="نوع حساب",
+        choices=BankAccount.Kind.choices,
+        initial=BankAccount.Kind.BANK,
+        widget=forms.Select(attrs={"class": "form-select js-account-kind"}),
+    )
+    source = forms.ChoiceField(
+        label="منبع ورود داده",
+        choices=DataSource.choices,
+        initial=DataSource.SMS,
+        widget=forms.Select(attrs={"class": "form-select js-account-source"}),
+    )
+    balance = TomanField(
+        label="موجودی فعلی (تومان)",
+        required=False,
+        allow_negative=True,
+    )
+
+    def clean_last4(self):
+        val = normalize_persian(self.cleaned_data.get("last4", "")).strip()
+        if val and (not val.isdigit() or len(val) != 4):
+            raise forms.ValidationError("۴ رقم آخر باید دقیقاً ۴ رقم عددی باشد.")
+        return val
+
+    def clean(self):
+        cd = super().clean()
+        if cd.get("kind") == BankAccount.Kind.CASH and cd.get("source") != DataSource.MANUAL:
+            self.add_error("source", "پول نقد فقط به صورت دستی ثبت می‌شود.")
+        cd["balance"] = cd.get("balance") or 0
+        return cd
+
+
+OnboardingAccountFormSet = formset_factory(OnboardingAccountForm, extra=1, can_delete=True)
+
+
+class OnboardingGoalForm(forms.ModelForm):
+    target_amount = TomanField(label="مبلغ هدف (تومان)", min_value=10)
+    saved_amount = TomanField(label="پس‌انداز فعلی برای این هدف (تومان)", required=False, min_value=0)
+    target_date = PersianJalaliDateField(
+        label="تاریخ دلخواه رسیدن به هدف",
+        required=False,
+        widget=jalali_text_widget(placeholder="مثلاً 1406/06/01"),
+    )
+
+    class Meta:
+        model = Goal
+        fields = ["title", "kind", "target_amount", "saved_amount", "target_date"]
+        widgets = {
+            "title": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "مثلاً خرید خودرو یا صندوق اضطراری"}
+            ),
+            "kind": forms.Select(attrs={"class": "form-select"}),
+        }
+
+    def clean_saved_amount(self):
+        return self.cleaned_data.get("saved_amount") or 0
+
+
+# ==================== فرم‌های گام ۳: حساب‌ها، دسته‌بندی‌ها و قوانین پذیرنده ====================
+
+
+CATEGORY_ICON_CHOICES = [
+    ("bi-tag", "برچسب عمومی"),
+    ("bi-cash-stack", "حقوق و درآمد"),
+    ("bi-laptop", "پروژه و کار آزاد"),
+    ("bi-house-door", "اجاره و مسکن"),
+    ("bi-bank", "قسط و بانک"),
+    ("bi-cart3", "خوراک و سوپرمارکت"),
+    ("bi-cup-hot", "رستوران و کافه"),
+    ("bi-car-front", "حمل‌ونقل و خودرو"),
+    ("bi-heart-pulse", "درمان و دارو"),
+    ("bi-lightning-charge", "قبوض و اینترنت"),
+    ("bi-shield-check", "بیمه و پوشش مالی"),
+    ("bi-bag", "پوشاک و خرید شخصی"),
+    ("bi-repeat", "اشتراک و سرویس"),
+    ("bi-controller", "تفریح و سرگرمی"),
+    ("bi-piggy-bank", "پس‌انداز و سرمایه‌گذاری"),
+    ("bi-book", "آموزش و کتاب"),
+    ("bi-gift", "هدیه و مناسبت"),
+    ("bi-airplane", "سفر و گردش"),
+    ("bi-tools", "تعمیرات و خدمات"),
+    ("bi-phone", "موبایل و دیجیتال"),
+    ("bi-three-dots", "سایر"),
+]
+
+
+class BankAccountForm(forms.ModelForm):
+    balance = TomanField(
+        label="موجودی فعلی (تومان)",
+        required=False,
+        allow_negative=True,
+    )
+
+    class Meta:
+        model = BankAccount
+        fields = [
+            "title",
+            "bank_name",
+            "last4",
+            "kind",
+            "source",
+            "status",
+            "balance",
+            "include_in_idle_cash",
+        ]
+        widgets = {
+            "title": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً حساب حقوقی بلوبانک"}),
+            "bank_name": forms.TextInput(attrs={"class": "form-control", "placeholder": "بلوبانک، ملی، ملت..."}),
+            "last4": forms.TextInput(
+                attrs={"class": "form-control text-center", "dir": "ltr", "maxlength": "4", "placeholder": "4821"}
+            ),
+            "kind": forms.Select(attrs={"class": "form-select js-account-kind"}),
+            "source": forms.Select(attrs={"class": "form-select js-account-source"}),
+            "status": forms.Select(attrs={"class": "form-select"}),
+            "include_in_idle_cash": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
+
+    def clean_last4(self):
+        val = normalize_persian(self.cleaned_data.get("last4", "")).strip()
+        if val and (not val.isdigit() or len(val) != 4):
+            raise forms.ValidationError("۴ رقم آخر باید دقیقاً ۴ رقم عددی باشد.")
+        return val
+
+    def clean_balance(self):
+        return self.cleaned_data.get("balance") or 0
+
+    def clean(self):
+        cd = super().clean()
+        if cd.get("kind") == BankAccount.Kind.CASH and cd.get("source") != DataSource.MANUAL:
+            self.add_error("source", "پول نقد فقط به صورت دستی ثبت می‌شود.")
+        return cd
+
+
+class BalanceAdjustForm(forms.Form):
+    balance = TomanField(
+        label="موجودی واقعی جدید (تومان)",
+        required=True,
+        allow_negative=True,
+    )
+
+
+class CategoryForm(forms.ModelForm):
+    icon = forms.ChoiceField(
+        label="آیکون دسته",
+        choices=CATEGORY_ICON_CHOICES,
+        required=False,
+        initial="bi-tag",
+        widget=forms.Select(attrs={"class": "form-select js-icon-select"}),
+    )
+
+    class Meta:
+        model = Category
+        fields = ["name", "direction", "parent", "is_essential", "icon"]
+        widgets = {
+            "name": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً کافه و رستوران"}),
+            "direction": forms.Select(attrs={"class": "form-select"}),
+            "parent": forms.Select(attrs={"class": "form-select"}),
+            "is_essential": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["parent"].required = False
+        self.fields["parent"].empty_label = "— دستهٔ اصلی (بدون والد) —"
+
+        # جلوگیری از انتخاب خود دسته یا زیرمجموعه‌هایش به عنوان والد
+        if self.instance and self.instance.pk:
+            excluded_ids = self._get_descendant_ids(self.instance)
+            excluded_ids.add(self.instance.pk)
+            self.fields["parent"].queryset = Category.objects.exclude(pk__in=excluded_ids).order_by(
+                "direction", "name"
+            )
+            # حفظ آیکون فعلی اگر خارج از لیست پیش‌فرض باشد
+            current_icon = self.instance.icon
+            existing_keys = {k for k, _ in self.fields["icon"].choices}
+            if current_icon and current_icon not in existing_keys:
+                self.fields["icon"].choices = [(current_icon, current_icon)] + list(self.fields["icon"].choices)
+        else:
+            self.fields["parent"].queryset = Category.objects.all().order_by("direction", "name")
+
+    @staticmethod
+    def _get_descendant_ids(category: Category) -> set[int]:
+        ids = set()
+        queue = list(category.children.values_list("pk", flat=True))
+        while queue:
+            cid = queue.pop()
+            if cid not in ids:
+                ids.add(cid)
+                queue.extend(Category.objects.filter(parent_id=cid).values_list("pk", flat=True))
+        return ids
+
+    def clean(self):
+        cd = super().clean()
+        parent = cd.get("parent")
+        direction = cd.get("direction")
+        if parent and direction and parent.direction != direction:
+            self.add_error("parent", "نوع دستهٔ والد (واریز/برداشت) باید با نوع این دسته یکسان باشد.")
+        return cd
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        if not obj.slug:
+            base = slugify(obj.name) or f"cat-{secrets.token_hex(3)}"
+            candidate = base
+            counter = 2
+            while Category.objects.filter(slug=candidate).exists():
+                candidate = f"{base}-{counter}"
+                counter += 1
+            obj.slug = candidate
+        if not obj.icon:
+            obj.icon = "bi-tag"
+        if commit:
+            obj.save()
+        return obj
+
+
+class MerchantRuleForm(forms.ModelForm):
+    direction = forms.ChoiceField(
+        label="جهت تراکنش",
+        choices=[("", "هر دو (واریز و برداشت)")] + list(Direction.choices),
+        required=False,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    class Meta:
+        model = MerchantRule
+        fields = ["keyword", "direction", "category"]
+        widgets = {
+            "keyword": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "مثلاً اسنپ فود، افق کوروش، کافه..."}
+            ),
+            "category": forms.Select(attrs={"class": "form-select"}),
+        }
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        self.fields["category"].queryset = Category.objects.all().order_by("direction", "name")
+
+    def clean_keyword(self):
+        kw = normalize_persian(self.cleaned_data.get("keyword", ""))
+        if len(kw) < 2:
+            raise forms.ValidationError("نشانه (کلیدواژه) باید حداقل ۲ کاراکتر باشد.")
+        return kw
+
+    def clean(self):
+        cd = super().clean()
+        keyword = cd.get("keyword")
+        direction = cd.get("direction") or ""
+        if self.user and keyword:
+            qs = MerchantRule.objects.filter(
+                user=self.user,
+                keyword=keyword,
+                direction=direction,
+            )
+            if self.instance and self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise forms.ValidationError(
+                    f"قانونی با نشانهٔ «{keyword}» و همین جهت تراکنش قبلاً ثبت شده است."
+                )
+        return cd
+
+# ==================== فرم‌های گام ۳: حساب‌ها، دسته‌بندی‌ها و قوانین پذیرنده ====================
+
+
+CATEGORY_ICON_CHOICES = [
+    ("bi-tag", "برچسب عمومی"),
+    ("bi-cash-stack", "حقوق و درآمد"),
+    ("bi-laptop", "پروژه و کار آزاد"),
+    ("bi-house-door", "اجاره و مسکن"),
+    ("bi-bank", "قسط و بانک"),
+    ("bi-cart3", "خوراک و سوپرمارکت"),
+    ("bi-cup-hot", "رستوران و کافه"),
+    ("bi-car-front", "حمل‌ونقل و خودرو"),
+    ("bi-heart-pulse", "درمان و دارو"),
+    ("bi-lightning-charge", "قبوض و اینترنت"),
+    ("bi-shield-check", "بیمه و پوشش مالی"),
+    ("bi-bag", "پوشاک و خرید شخصی"),
+    ("bi-repeat", "اشتراک و سرویس"),
+    ("bi-controller", "تفریح و سرگرمی"),
+    ("bi-piggy-bank", "پس‌انداز و سرمایه‌گذاری"),
+    ("bi-book", "آموزش و کتاب"),
+    ("bi-gift", "هدیه و مناسبت"),
+    ("bi-airplane", "سفر و گردش"),
+    ("bi-tools", "تعمیرات و خدمات"),
+    ("bi-phone", "موبایل و دیجیتال"),
+    ("bi-three-dots", "سایر"),
+]
+
+
+class BankAccountForm(forms.ModelForm):
+    balance = TomanField(
+        label="موجودی فعلی (تومان)",
+        required=False,
+        allow_negative=True,
+    )
+
+    class Meta:
+        model = BankAccount
+        fields = [
+            "title",
+            "bank_name",
+            "last4",
+            "kind",
+            "source",
+            "status",
+            "balance",
+            "include_in_idle_cash",
+        ]
+        widgets = {
+            "title": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً حساب حقوقی بلوبانک"}),
+            "bank_name": forms.TextInput(attrs={"class": "form-control", "placeholder": "بلوبانک، ملی، ملت..."}),
+            "last4": forms.TextInput(
+                attrs={"class": "form-control text-center", "dir": "ltr", "maxlength": "4", "placeholder": "4821"}
+            ),
+            "kind": forms.Select(attrs={"class": "form-select js-account-kind"}),
+            "source": forms.Select(attrs={"class": "form-select js-account-source"}),
+            "status": forms.Select(attrs={"class": "form-select"}),
+            "include_in_idle_cash": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
+
+    def clean_last4(self):
+        val = normalize_persian(self.cleaned_data.get("last4", "")).strip()
+        if val and (not val.isdigit() or len(val) != 4):
+            raise forms.ValidationError("۴ رقم آخر باید دقیقاً ۴ رقم عددی باشد.")
+        return val
+
+    def clean_balance(self):
+        return self.cleaned_data.get("balance") or 0
+
+    def clean(self):
+        cd = super().clean()
+        if cd.get("kind") == BankAccount.Kind.CASH and cd.get("source") != DataSource.MANUAL:
+            self.add_error("source", "پول نقد فقط به صورت دستی ثبت می‌شود.")
+        return cd
+
+
+class BalanceAdjustForm(forms.Form):
+    balance = TomanField(
+        label="موجودی واقعی جدید (تومان)",
+        required=True,
+        allow_negative=True,
+    )
+
+
+class CategoryForm(forms.ModelForm):
+    icon = forms.ChoiceField(
+        label="آیکون دسته",
+        choices=CATEGORY_ICON_CHOICES,
+        required=False,
+        initial="bi-tag",
+        widget=forms.Select(attrs={"class": "form-select js-icon-select"}),
+    )
+
+    class Meta:
+        model = Category
+        fields = ["name", "direction", "parent", "is_essential", "icon"]
+        widgets = {
+            "name": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً کافه و رستوران"}),
+            "direction": forms.Select(attrs={"class": "form-select"}),
+            "parent": forms.Select(attrs={"class": "form-select"}),
+            "is_essential": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["parent"].required = False
+        self.fields["parent"].empty_label = "— دستهٔ اصلی (بدون والد) —"
+
+        # جلوگیری از انتخاب خود دسته یا زیرمجموعه‌هایش به عنوان والد
+        if self.instance and self.instance.pk:
+            excluded_ids = self._get_descendant_ids(self.instance)
+            excluded_ids.add(self.instance.pk)
+            self.fields["parent"].queryset = Category.objects.exclude(pk__in=excluded_ids).order_by(
+                "direction", "name"
+            )
+            # حفظ آیکون فعلی اگر خارج از لیست پیش‌فرض باشد
+            current_icon = self.instance.icon
+            existing_keys = {k for k, _ in self.fields["icon"].choices}
+            if current_icon and current_icon not in existing_keys:
+                self.fields["icon"].choices = [(current_icon, current_icon)] + list(self.fields["icon"].choices)
+        else:
+            self.fields["parent"].queryset = Category.objects.all().order_by("direction", "name")
+
+    @staticmethod
+    def _get_descendant_ids(category: Category) -> set[int]:
+        ids = set()
+        queue = list(category.children.values_list("pk", flat=True))
+        while queue:
+            cid = queue.pop()
+            if cid not in ids:
+                ids.add(cid)
+                queue.extend(Category.objects.filter(parent_id=cid).values_list("pk", flat=True))
+        return ids
+
+    def clean(self):
+        cd = super().clean()
+        parent = cd.get("parent")
+        direction = cd.get("direction")
+        if parent and direction and parent.direction != direction:
+            self.add_error("parent", "نوع دستهٔ والد (واریز/برداشت) باید با نوع این دسته یکسان باشد.")
+        return cd
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        if not obj.slug:
+            base = slugify(obj.name) or f"cat-{secrets.token_hex(3)}"
+            candidate = base
+            counter = 2
+            while Category.objects.filter(slug=candidate).exists():
+                candidate = f"{base}-{counter}"
+                counter += 1
+            obj.slug = candidate
+        if not obj.icon:
+            obj.icon = "bi-tag"
+        if commit:
+            obj.save()
+        return obj
+
+
+class MerchantRuleForm(forms.ModelForm):
+    direction = forms.ChoiceField(
+        label="جهت تراکنش",
+        choices=[("", "هر دو (واریز و برداشت)")] + list(Direction.choices),
+        required=False,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    class Meta:
+        model = MerchantRule
+        fields = ["keyword", "direction", "category"]
+        widgets = {
+            "keyword": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "مثلاً اسنپ فود، افق کوروش، کافه..."}
+            ),
+            "category": forms.Select(attrs={"class": "form-select"}),
+        }
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        self.fields["category"].queryset = Category.objects.all().order_by("direction", "name")
+
+    def clean_keyword(self):
+        kw = normalize_persian(self.cleaned_data.get("keyword", ""))
+        if len(kw) < 2:
+            raise forms.ValidationError("نشانه (کلیدواژه) باید حداقل ۲ کاراکتر باشد.")
+        return kw
+
+    def clean(self):
+        cd = super().clean()
+        keyword = cd.get("keyword")
+        direction = cd.get("direction") or ""
+        if self.user and keyword:
+            qs = MerchantRule.objects.filter(
+                user=self.user,
+                keyword=keyword,
+                direction=direction,
+            )
+            if self.instance and self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise forms.ValidationError(
+                    f"قانونی با نشانهٔ «{keyword}» و همین جهت تراکنش قبلاً ثبت شده است."
+                )
+        return cd
