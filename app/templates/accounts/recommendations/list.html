@@ -1,0 +1,268 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}پیشنهادهای هوشمند | همزاد{% endblock %}
+{% block page_title %}پیشنهادهای هوشمند همزاد{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">
+      <i class="bi bi-stars text-primary me-1"></i>
+      پیشنهادی که با دلیل «نه» هم می‌گوید
+    </h4>
+    <p class="text-muted small mb-0">
+      همزاد بین «واجد شرایط بودن از نظر بانک» و «به صلاح بودن برای آرامش مالی شما» تفاوت قائل می‌شود.
+    </p>
+  </div>
+
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <form method="post" action="{% url 'accounts:recommendation_refresh' %}" class="d-inline-flex align-items-center gap-2">
+      {% csrf_token %}
+      {% if goals %}
+      <select name="goal_id" class="form-select form-select-sm" style="width:auto;">
+        <option value="">بر اساس هدف اولویت اول</option>
+        {% for g in goals %}
+        <option value="{{ g.pk }}">هدف: {{ g.title }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <button type="submit" class="btn btn-primary btn-sm text-nowrap">
+        <i class="bi bi-arrow-repeat me-1"></i>تحلیل مجدد وضعیت من
+      </button>
+    </form>
+    <a href="{% url 'accounts:product_list' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-box-seam me-1"></i>کاتالوگ محصولات
+    </a>
+  </div>
+</div>
+
+<!-- کارت‌های خلاصه حکم همزاد -->
+<div class="row g-3 mb-4">
+  <div class="col-md-4">
+    <div class="card border-0 shadow-sm border-start border-4 border-success">
+      <div class="card-body py-3 d-flex justify-content-between align-items-center">
+        <div>
+          <div class="small text-muted">پیشنهاد می‌شود</div>
+          <div class="fs-4 fw-bold text-success">{{ counts.recommended }}</div>
+        </div>
+        <i class="bi bi-check-circle-fill fs-2 text-success opacity-50"></i>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card border-0 shadow-sm border-start border-4 border-warning">
+      <div class="card-body py-3 d-flex justify-content-between align-items-center">
+        <div>
+          <div class="small text-muted">با احتیاط</div>
+          <div class="fs-4 fw-bold text-warning">{{ counts.caution }}</div>
+        </div>
+        <i class="bi bi-exclamation-triangle-fill fs-2 text-warning opacity-50"></i>
+      </div>
+    </div>
+  </div>
+  <div class="col-md-4">
+    <div class="card border-0 shadow-sm border-start border-4 border-danger">
+      <div class="card-body py-3 d-flex justify-content-between align-items-center">
+        <div>
+          <div class="small text-muted">همزاد «نه» گفته است</div>
+          <div class="fs-4 fw-bold text-danger">{{ counts.not_recommended }}</div>
+        </div>
+        <i class="bi bi-x-octagon-fill fs-2 text-danger opacity-50"></i>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- نوار فیلترها -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body py-3">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1">نوع محصول</label>
+        <select name="kind" class="form-select form-select-sm">
+          <option value="">همهٔ انواع</option>
+          {% for val, label in kind_choices %}
+          <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1">نظر همزاد</label>
+        <select name="verdict" class="form-select form-select-sm">
+          <option value="">همهٔ نظرات</option>
+          {% for val, label in verdict_choices %}
+          <option value="{{ val }}" {% if verdict_filter == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1">وضعیت نمایش</label>
+        <select name="status" class="form-select form-select-sm">
+          <option value="active" {% if status_filter == "active" %}selected{% endif %}>پیشنهادهای فعال (جدید و پذیرفته)</option>
+          <option value="new" {% if status_filter == "new" %}selected{% endif %}>فقط جدیدها</option>
+          <option value="accepted" {% if status_filter == "accepted" %}selected{% endif %}>پذیرفته‌شده‌ها</option>
+          <option value="dismissed" {% if status_filter == "dismissed" %}selected{% endif %}>ردشده‌ها</option>
+          <option value="all" {% if status_filter == "all" %}selected{% endif %}>نمایش همه</option>
+        </select>
+      </div>
+      <div class="col-md-3 d-flex gap-2">
+        <button type="submit" class="btn btn-sm btn-primary flex-grow-1">
+          <i class="bi bi-funnel me-1"></i>اعمال فیلتر
+        </button>
+        <a href="{% url 'accounts:recommendation_list' %}" class="btn btn-sm btn-outline-secondary">پاک‌سازی</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- لیست کارت‌های پیشنهاد -->
+<div class="row g-4">
+  {% for rec in recommendations %}
+  {% with prod=rec.product %}
+  <div class="col-lg-6">
+    <div class="card border-0 shadow-sm h-100 border-top border-4 {% if rec.verdict == 'recommended' %}border-success{% elif rec.verdict == 'caution' %}border-warning{% else %}border-danger{% endif %}">
+      <div class="card-body d-flex flex-column">
+        <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+          <div>
+            <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+              <span class="badge bg-light text-dark border">{{ prod.get_kind_display }}</span>
+              {% if rec.verdict == "recommended" %}
+              <span class="badge bg-success"><i class="bi bi-check-lg me-1"></i>{{ rec.get_verdict_display }}</span>
+              {% elif rec.verdict == "caution" %}
+              <span class="badge bg-warning text-dark"><i class="bi bi-exclamation-triangle me-1"></i>{{ rec.get_verdict_display }}</span>
+              {% else %}
+              <span class="badge bg-danger"><i class="bi bi-x-lg me-1"></i>{{ rec.get_verdict_display }}</span>
+              {% endif %}
+
+              {% if rec.is_eligible %}
+              <span class="badge bg-info-subtle text-info border border-info-subtle">واجد شرایط ارائه‌دهنده</span>
+              {% else %}
+              <span class="badge bg-secondary-subtle text-secondary border">خارج از شرایط ارائه‌دهنده</span>
+              {% endif %}
+            </div>
+            <h5 class="fw-bold mb-0">{{ prod.name }}</h5>
+            {% if prod.provider %}
+            <div class="small text-muted">{{ prod.provider }}</div>
+            {% endif %}
+          </div>
+
+          <div class="text-center flex-shrink-0">
+            <div class="badge bg-primary-subtle text-primary fs-6 px-3 py-2">{{ rec.score|floatformat:0 }}</div>
+            <div class="text-muted" style="font-size:0.7rem;">امتیاز تناسب</div>
+          </div>
+        </div>
+
+        <!-- بج شفافیت همکاری -->
+        {% if prod.is_sponsored %}
+        <div class="alert alert-light border border-info-subtle py-2 px-3 small mb-3">
+          <span class="badge bg-info text-dark me-1"><i class="bi bi-megaphone me-1"></i>شفافیت همکاری</span>
+          {{ prod.disclosure_note|default:"همزاد ممکن است بابت معرفی این محصول کارمزد همکاری دریافت کند، اما رتبه‌بندی صرفاً بر اساس منافع شماست." }}
+        </div>
+        {% endif %}
+
+        <!-- مشخصات کلیدی محصول -->
+        <div class="row g-2 bg-light rounded-3 p-2 mb-3 small text-center">
+          {% if prod.annual_rate is not None %}
+          <div class="col">
+            <div class="text-muted" style="font-size:0.72rem;">نرخ سالانه</div>
+            <div class="fw-bold">{{ prod.annual_rate }}٪</div>
+          </div>
+          {% endif %}
+          {% if prod.waiting_months %}
+          <div class="col">
+            <div class="text-muted" style="font-size:0.72rem;">دورهٔ سپرده</div>
+            <div class="fw-bold">{{ prod.waiting_months }} ماه</div>
+          </div>
+          {% endif %}
+          {% if prod.max_months %}
+          <div class="col">
+            <div class="text-muted" style="font-size:0.72rem;">حداکثر مدت</div>
+            <div class="fw-bold">{{ prod.max_months }} ماه</div>
+          </div>
+          {% endif %}
+          {% if prod.monthly_premium %}
+          <div class="col">
+            <div class="text-muted" style="font-size:0.72rem;">حق بیمه ماهانه</div>
+            <div class="fw-bold">{{ prod.monthly_premium|toman }}</div>
+          </div>
+          {% endif %}
+          <div class="col">
+            <div class="text-muted" style="font-size:0.72rem;">سطح ریسک</div>
+            <div class="fw-bold">{{ prod.get_risk_level_display }}</div>
+          </div>
+        </div>
+
+        <!-- دلایل عددی همزاد -->
+        <div class="mb-3 flex-grow-1">
+          <div class="small fw-semibold text-muted mb-2">چرا همزاد این نظر را داده است؟</div>
+          <ul class="small mb-0 ps-3">
+            {% for reason in rec.reasons %}
+            <li class="mb-1">{{ reason }}</li>
+            {% empty %}
+            <li class="text-muted">بر اساس وضعیت مالی فعلی شما ارزیابی شده است.</li>
+            {% endfor %}
+          </ul>
+        </div>
+
+        <!-- دکمه‌های اقدام -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top pt-3 mt-auto">
+          <form method="post" action="{% url 'accounts:recommendation_to_scenario' rec.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-primary">
+              <i class="bi bi-diagram-3 me-1"></i>
+              تبدیل به جهان موازی و مقایسه
+            </button>
+          </form>
+
+          <div class="d-flex align-items-center gap-1">
+            {% if rec.scenario %}
+            <a href="{% url 'accounts:scenario_detail' rec.scenario.pk %}" class="btn btn-sm btn-outline-info">
+              <i class="bi bi-eye me-1"></i>مشاهده مسیر
+            </a>
+            {% endif %}
+
+            {% if rec.status != "accepted" %}
+            <form method="post" action="{% url 'accounts:recommendation_status' rec.pk %}" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="status" value="accepted">
+              <button type="submit" class="btn btn-sm btn-outline-success" title="پذیرفتن">
+                <i class="bi bi-hand-thumbs-up"></i>
+              </button>
+            </form>
+            {% endif %}
+
+            {% if rec.status != "dismissed" %}
+            <form method="post" action="{% url 'accounts:recommendation_status' rec.pk %}" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="status" value="dismissed">
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="فعلاً نمایش نده">
+                <i class="bi bi-eye-slash"></i>
+              </button>
+            </form>
+            {% else %}
+            <form method="post" action="{% url 'accounts:recommendation_status' rec.pk %}" class="d-inline">
+              {% csrf_token %}
+              <input type="hidden" name="status" value="new">
+              <button type="submit" class="btn btn-sm btn-outline-primary">بازگردانی</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endwith %}
+  {% empty %}
+  <div class="col-12">
+    <div class="card border-0 shadow-sm text-center py-5">
+      <div class="card-body">
+        <i class="bi bi-stars fs-1 text-muted opacity-50 d-block mb-2"></i>
+        <p class="text-muted mb-3">پیشنهادی با این فیلتر پیدا نشد.</p>
+        <a href="{% url 'accounts:recommendation_list' %}" class="btn btn-sm btn-outline-primary">نمایش همهٔ پیشنهادها</a>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

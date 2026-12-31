@@ -1,0 +1,218 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}مرکز هشدارها | همزاد{% endblock %}
+{% block page_title %}مرکز هشدارها و اقدامات هوشمند{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">
+      <i class="bi bi-bell-fill text-primary me-1"></i>
+      مرکز هشدارهای هوشمند همزاد
+    </h4>
+    <p class="text-muted small mb-0">
+      برخورد سررسیدها، هشدار بودجه، پول خوابیده، نشت عادت‌ها و یادآوری پارک ۴۸ ساعته یکجا اینجا جمع می‌شوند.
+    </p>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2">
+    <form method="post" action="{% url 'accounts:alert_refresh' %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-primary">
+        <i class="bi bi-arrow-repeat me-1"></i>به‌روزرسانی هشدارها
+      </button>
+    </form>
+    {% if counts.unread %}
+    <form method="post" action="{% url 'accounts:alert_mark_all_read' %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-check2-all me-1"></i>خواندن همه ({{ counts.unread }})
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<!-- کارت‌های خلاصه -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm text-center py-3">
+      <div class="fs-4 fw-bold text-primary" id="alertsUnreadCounter">{{ counts.unread }}</div>
+      <div class="small text-muted">خوانده‌نشده</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm text-center py-3">
+      <div class="fs-4 fw-bold text-danger">{{ counts.danger }}</div>
+      <div class="small text-muted">بحرانی</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm text-center py-3">
+      <div class="fs-4 fw-bold text-warning">{{ counts.warning }}</div>
+      <div class="small text-muted">هشدار</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card border-0 shadow-sm text-center py-3">
+      <div class="fs-4 fw-bold text-secondary">{{ counts.total }}</div>
+      <div class="small text-muted">کل هشدارها</div>
+    </div>
+  </div>
+</div>
+
+<!-- فیلترها -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-body py-3">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1">شدت</label>
+        <select name="severity" class="form-select form-select-sm">
+          <option value="">همهٔ شدت‌ها</option>
+          {% for val, label in severity_choices %}
+          <option value="{{ val }}" {% if severity_filter == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1">نوع هشدار</label>
+        <select name="kind" class="form-select form-select-sm">
+          <option value="">همهٔ انواع</option>
+          {% for val, label in kind_choices %}
+          <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1">وضعیت مطالعه</label>
+        <select name="read" class="form-select form-select-sm">
+          <option value="all" {% if read_filter == "all" %}selected{% endif %}>همه</option>
+          <option value="unread" {% if read_filter == "unread" %}selected{% endif %}>فقط خوانده‌نشده</option>
+          <option value="read" {% if read_filter == "read" %}selected{% endif %}>خوانده‌شده</option>
+        </select>
+      </div>
+      <div class="col-md-3 d-flex gap-2">
+        <button type="submit" class="btn btn-sm btn-primary flex-grow-1">اعمال فیلتر</button>
+        <a href="{% url 'accounts:alert_list' %}" class="btn btn-sm btn-outline-secondary">پاک</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- لیست هشدارها -->
+<div class="d-flex flex-column gap-3">
+  {% for row in alert_rows %}
+  {% with a=row.alert %}
+  <div
+    class="card border-0 shadow-sm border-start border-4 js-alert-card {% if a.severity == 'danger' %}border-danger{% elif a.severity == 'warning' %}border-warning{% else %}border-info{% endif %} {% if a.is_read %}opacity-75 bg-light{% endif %}"
+    data-alert-id="{{ a.pk }}"
+  >
+    <div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+        <div class="flex-grow-1">
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+            {% if a.severity == "danger" %}
+            <span class="badge bg-danger">{{ a.get_severity_display }}</span>
+            {% elif a.severity == "warning" %}
+            <span class="badge bg-warning text-dark">{{ a.get_severity_display }}</span>
+            {% else %}
+            <span class="badge bg-info text-dark">{{ a.get_severity_display }}</span>
+            {% endif %}
+            <span class="badge bg-light text-dark border">{{ a.get_kind_display }}</span>
+            {% if not a.is_read %}
+            <span class="badge bg-primary js-unread-pill">جدید</span>
+            {% endif %}
+            <span class="small text-muted">{{ a.created_at|jdatetime }}</span>
+          </div>
+
+          <h6 class="fw-bold mb-1">{{ a.title }}</h6>
+          <p class="small text-dark-emphasis mb-0">{{ a.body }}</p>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2 text-nowrap">
+          {% if a.action_label %}
+          <a href="{{ row.action_url }}" class="btn btn-sm btn-outline-primary">
+            {{ a.action_label }}
+            <i class="bi bi-arrow-left ms-1"></i>
+          </a>
+          {% endif %}
+
+          {% if not a.is_read %}
+          <form method="post" action="{% url 'accounts:alert_mark_read' a.pk %}" class="d-inline js-mark-read-form">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-outline-success" title="علامت به عنوان خوانده‌شده">
+              <i class="bi bi-check2"></i> خواندم
+            </button>
+          </form>
+          {% endif %}
+
+          <form
+            method="post"
+            action="{% url 'accounts:alert_delete' a.pk %}"
+            class="d-inline js-confirm-delete"
+            data-title="حذف هشدار"
+            data-text="آیا از حذف این هشدار مطمئن هستید؟"
+            data-confirm-text="بله، حذف شود"
+          >
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-outline-danger" title="حذف">
+              <i class="bi bi-trash"></i>
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endwith %}
+  {% empty %}
+  <div class="card border-0 shadow-sm text-center py-5">
+    <div class="card-body">
+      <i class="bi bi-bell-slash fs-1 text-muted opacity-50 d-block mb-2"></i>
+      <p class="text-muted mb-0">هشداری با این فیلتر یافت نشد.</p>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  document.querySelectorAll(".js-mark-read-form").forEach(form => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector("button");
+      if (btn) btn.disabled = true;
+
+      try {
+        const resp = await fetch(form.action, {
+          method: "POST",
+          body: new FormData(form),
+          headers: {
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json",
+          },
+        });
+        const data = await resp.json();
+        if (data.ok) {
+          const card = form.closest(".js-alert-card");
+          if (card) {
+            card.classList.add("opacity-75", "bg-light");
+            const pill = card.querySelector(".js-unread-pill");
+            if (pill) pill.remove();
+          }
+          form.remove();
+          const counter = document.getElementById("alertsUnreadCounter");
+          if (counter && typeof data.unread_count !== "undefined") {
+            counter.textContent = data.unread_count;
+          }
+        }
+      } catch (err) {
+        form.submit();
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

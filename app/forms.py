@@ -22,11 +22,18 @@ from .models import (
     Consent,
     DataSource,
     Direction,
+    FinancialProduct,
     FinancialProfile,
+    ForecastAudit,
     Goal,
+    LifeEvent,
+    LifeEventKind,
     MerchantRule,
+    PurchaseCheck,
     RecurringItem,
     RiskLevel,
+    Scenario,
+    ScenarioAction,
     Transaction,
     User,
     normalize_persian,
@@ -1093,3 +1100,306 @@ class CsvImportForm(forms.Form):
             initial=True,
             widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
         )
+
+
+# ==================== فرم‌های گام ۸: کاتالوگ محصولات مالی و خرید پیش از خرید ====================
+
+
+class FinancialProductForm(forms.ModelForm):
+    min_amount = TomanField(
+        label="حداقل مبلغ (تومان)",
+        required=False,
+        min_value=0,
+    )
+    max_amount = TomanField(
+        label="حداکثر مبلغ (تومان)",
+        required=False,
+        min_value=0,
+    )
+    min_monthly_income = TomanField(
+        label="حداقل درآمد ماهانه موردنیاز (تومان)",
+        required=False,
+        min_value=0,
+    )
+    monthly_premium = TomanField(
+        label="حق بیمه ماهانه (تومان)",
+        required=False,
+        min_value=0,
+    )
+    covered_events = forms.MultipleChoiceField(
+        label="رویدادهای تحت پوشش (ویژهٔ بیمه در آزمون ضربهٔ زندگی)",
+        choices=LifeEventKind.choices,
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+    class Meta:
+        model = FinancialProduct
+        fields = [
+            "kind",
+            "name",
+            "provider",
+            "annual_rate",
+            "min_amount",
+            "max_amount",
+            "min_months",
+            "max_months",
+            "waiting_months",
+            "deposit_multiplier",
+            "min_monthly_income",
+            "monthly_premium",
+            "risk_level",
+            "covered_events",
+            "is_sponsored",
+            "disclosure_note",
+            "is_active",
+        ]
+        widgets = {
+            "kind": forms.Select(attrs={"class": "form-select"}),
+            "name": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً وام سپرده‌گذاری ۴ ماهه"}),
+            "provider": forms.TextInput(attrs={"class": "form-control", "placeholder": "مثلاً بانک ملت، بیمه سامان..."}),
+            "annual_rate": forms.NumberInput(attrs={"class": "form-control", "dir": "ltr", "step": "0.1", "min": "0"}),
+            "min_months": forms.NumberInput(attrs={"class": "form-control", "dir": "ltr", "min": "1", "max": "240"}),
+            "max_months": forms.NumberInput(attrs={"class": "form-control", "dir": "ltr", "min": "1", "max": "240"}),
+            "waiting_months": forms.NumberInput(attrs={"class": "form-control", "dir": "ltr", "min": "0", "max": "60"}),
+            "deposit_multiplier": forms.NumberInput(
+                attrs={"class": "form-control", "dir": "ltr", "step": "0.1", "min": "0"}
+            ),
+            "risk_level": forms.Select(attrs={"class": "form-select"}),
+            "is_sponsored": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+            "disclosure_note": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "placeholder": "مثلاً همزاد بابت معرفی این صندوق کارمزد همکاری دریافت می‌کند.",
+                }
+            ),
+            "is_active": forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.fields["covered_events"].initial = self.instance.covered_events or []
+
+    def clean_min_amount(self):
+        return self.cleaned_data.get("min_amount") or 0
+
+    def clean_min_monthly_income(self):
+        return self.cleaned_data.get("min_monthly_income") or 0
+
+    def clean_monthly_premium(self):
+        return self.cleaned_data.get("monthly_premium") or 0
+
+    def clean_covered_events(self):
+        return list(self.cleaned_data.get("covered_events") or [])
+
+    def clean(self):
+        cd = super().clean()
+        min_amt, max_amt = cd.get("min_amount") or 0, cd.get("max_amount")
+        if max_amt is not None and max_amt < min_amt:
+            self.add_error("max_amount", "حداکثر مبلغ نمی‌تواند کمتر از حداقل مبلغ باشد.")
+
+        min_m, max_m = cd.get("min_months"), cd.get("max_months")
+        if min_m and max_m and max_m < min_m:
+            self.add_error("max_months", "حداکثر مدت نمی‌تواند کمتر از حداقل مدت باشد.")
+
+        if cd.get("is_sponsored") and not (cd.get("disclosure_note") or "").strip():
+            self.add_error("disclosure_note", "برای محصولات دارای همکاری تبلیغاتی، ذکر توضیح شفافیت الزامی است.")
+
+        return cd
+
+
+class PurchaseCheckForm(forms.ModelForm):
+    amount = TomanField(
+        label="مبلغ کل خرید (تومان)",
+        min_value=10,
+    )
+    installment_months = forms.IntegerField(
+        label="تعداد اقساط (۰ یعنی نقدی)",
+        min_value=0,
+        max_value=60,
+        initial=0,
+        required=False,
+        widget=forms.NumberInput(attrs={"class": "form-control", "dir": "ltr", "min": "0", "max": "60"}),
+    )
+
+    class Meta:
+        model = PurchaseCheck
+        fields = ["title", "amount", "installment_months", "category", "impacted_goal"]
+        widgets = {
+            "title": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "مثلاً گوشی موبایل جدید، ساعت هوشمند، سفر آخر هفته..."}
+            ),
+            "category": forms.Select(attrs={"class": "form-select"}),
+            "impacted_goal": forms.Select(attrs={"class": "form-select"}),
+        }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["category"].queryset = Category.objects.filter(direction=Direction.OUT).order_by(
+            "is_essential", "name"
+        )
+        self.fields["category"].required = False
+        self.fields["category"].empty_label = "— انتخاب دسته‌بندی (اختیاری) —"
+
+        if user is not None:
+            self.fields["impacted_goal"].queryset = Goal.objects.filter(
+                user=user, status=Goal.Status.ACTIVE
+            ).order_by("priority", "id")
+        else:
+            self.fields["impacted_goal"].queryset = Goal.objects.none()
+        self.fields["impacted_goal"].required = False
+        self.fields["impacted_goal"].empty_label = "— بدون اتصال به هدف خاص —"
+
+    def clean_installment_months(self):
+        return self.cleaned_data.get("installment_months") or 0
+
+
+# ==================== فرم‌های گام ۹: کارنامهٔ دقت همزاد (ForecastAudit) ====================
+
+
+AUDIT_JALALI_MONTH_CHOICES = [
+    (1, "فروردین"),
+    (2, "اردیبهشت"),
+    (3, "خرداد"),
+    (4, "تیر"),
+    (5, "مرداد"),
+    (6, "شهریور"),
+    (7, "مهر"),
+    (8, "آبان"),
+    (9, "آذر"),
+    (10, "دی"),
+    (11, "بهمن"),
+    (12, "اسفند"),
+]
+
+
+class ForecastAuditForm(forms.ModelForm):
+    jalali_month = forms.TypedChoiceField(
+        label="ماه جلالی",
+        choices=AUDIT_JALALI_MONTH_CHOICES,
+        coerce=int,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    predicted_p10 = TomanField(
+        label="پیش‌بینی بدبینانه p10 (تومان)",
+        allow_negative=True,
+    )
+    predicted_p50 = TomanField(
+        label="پیش‌بینی میانه p50 (تومان)",
+        allow_negative=True,
+    )
+    predicted_p90 = TomanField(
+        label="پیش‌بینی خوش‌بینانه p90 (تومان)",
+        allow_negative=True,
+    )
+    actual_balance = TomanField(
+        label="موجودی واقعی پایان ماه (تومان)",
+        allow_negative=True,
+    )
+
+    class Meta:
+        model = ForecastAudit
+        fields = [
+            "jalali_year",
+            "jalali_month",
+            "scenario",
+            "predicted_p10",
+            "predicted_p50",
+            "predicted_p90",
+            "actual_balance",
+            "drift_reason",
+        ]
+        widgets = {
+            "jalali_year": forms.NumberInput(
+                attrs={"class": "form-control", "dir": "ltr", "min": "1390", "max": "1500"}
+            ),
+            "scenario": forms.Select(attrs={"class": "form-select"}),
+            "drift_reason": forms.TextInput(
+                attrs={
+                    "class": "form-control",
+                    "placeholder": "مثلاً هزینهٔ غیرمنتظرهٔ تعمیر خودرو یا واریز پاداش...",
+                }
+            ),
+        }
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        today_j = jdatetime.date.fromgregorian(date=timezone.localdate())
+        if not (self.instance and self.instance.pk):
+            self.fields["jalali_year"].initial = today_j.year
+            self.fields["jalali_month"].initial = today_j.month
+
+        if user is not None:
+            self.fields["scenario"].queryset = Scenario.objects.filter(user=user).order_by(
+                "-is_selected", "-is_baseline", "-created_at"
+            )
+        else:
+            self.fields["scenario"].queryset = Scenario.objects.none()
+        self.fields["scenario"].required = False
+        self.fields["scenario"].empty_label = "— بدون اتصال به مسیر خاص —"
+
+    def clean(self):
+        cd = super().clean()
+        jy = cd.get("jalali_year")
+        jm = cd.get("jalali_month")
+
+        if self.user and jy and jm:
+            qs = ForecastAudit.objects.filter(user=self.user, jalali_year=jy, jalali_month=jm)
+            if self.instance and self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise forms.ValidationError(
+                    f"برای ماه {jy}/{jm:02d} قبلاً ارزیابی دقت ثبت شده است؛ می‌توانید همان رکورد را ویرایش کنید."
+                )
+
+        p10 = cd.get("predicted_p10")
+        p50 = cd.get("predicted_p50")
+        p90 = cd.get("predicted_p90")
+        if p10 is not None and p90 is not None and p10 > p90:
+            self.add_error("predicted_p90", "پیش‌بینی خوش‌بینانه (p90) نمی‌تواند کمتر از بدبینانه (p10) باشد.")
+        if p10 is not None and p50 is not None and p50 < p10:
+            self.add_error("predicted_p50", "پیش‌بینی میانه (p50) نباید کمتر از بدبینانه (p10) باشد.")
+        if p50 is not None and p90 is not None and p50 > p90:
+            self.add_error("predicted_p50", "پیش‌بینی میانه (p50) نباید بیشتر از خوش‌بینانه (p90) باشد.")
+
+        return cd
+
+
+class ForecastAuditGenerateForm(forms.Form):
+    jalali_year = forms.IntegerField(
+        label="سال جلالی",
+        min_value=1390,
+        max_value=1500,
+        widget=forms.NumberInput(attrs={"class": "form-control form-control-sm", "dir": "ltr"}),
+    )
+    jalali_month = forms.TypedChoiceField(
+        label="ماه جلالی",
+        choices=AUDIT_JALALI_MONTH_CHOICES,
+        coerce=int,
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
+    actual_balance = TomanField(
+        label="موجودی واقعی پایان ماه (اختیاری — خالی = مجموع فعلی حساب‌ها)",
+        required=False,
+        allow_negative=True,
+        widget=TomanInput(
+            attrs={"class": "form-control-sm", "placeholder": "خالی = مجموع فعلی حساب‌ها"},
+            allow_negative=True,
+        ),
+    )
+    drift_reason = forms.CharField(
+        label="علت احتمالی اختلاف (اختیاری)",
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"class": "form-control form-control-sm", "placeholder": "مثلاً سفر، پاداش یا خرید پیش‌بینی‌نشده"}
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        today_j = jdatetime.date.fromgregorian(date=timezone.localdate())
+        self.fields["jalali_year"].initial = today_j.year
+        self.fields["jalali_month"].initial = today_j.month

@@ -1,0 +1,303 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}کارنامهٔ دقت همزاد | همزاد{% endblock %}
+{% block page_title %}کارنامهٔ شفاف دقت همزاد{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">
+      <i class="bi bi-bullseye text-primary me-1"></i>
+      کارنامهٔ دقت پیش‌بینی‌های همزاد
+    </h4>
+    <p class="text-muted small mb-0">
+      مقایسهٔ صادقانهٔ بازهٔ پیش‌بینی مونت‌کارلو (p10 تا p90) در برابر موجودی واقعی پایان هر ماه جلالی.
+    </p>
+  </div>
+  <a href="{% url 'accounts:audit_create' %}" class="btn btn-outline-primary btn-sm">
+    <i class="bi bi-plus-lg me-1"></i>ثبت دستی ارزیابی ماه
+  </a>
+</div>
+
+<!-- کارت‌های آمار دقت -->
+<div class="row g-3 mb-4">
+  <div class="col-md-4">
+    <div class="card border-0 shadow-sm h-100 border-start border-4 {% if accuracy_pct >= 75 %}border-success{% elif accuracy_pct >= 50 %}border-warning{% else %}border-danger{% endif %}">
+      <div class="card-body">
+        <div class="small text-muted mb-1">دقت کلی درون بازهٔ اطمینان (p10 تا p90)</div>
+        <div class="fs-2 fw-bold {% if accuracy_pct >= 75 %}text-success{% elif accuracy_pct >= 50 %}text-warning{% else %}text-danger{% endif %}">
+          {{ accuracy_pct }}٪
+        </div>
+        <div class="small text-muted">
+          {{ in_band_count }} از {{ total_count }} ماه ارزیابی‌شده درون بازه قرار گرفته‌اند
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="small text-muted mb-1">میانگین قدرمطلق اختلاف از میانه (p50)</div>
+        <div class="fs-4 fw-bold text-primary">{{ avg_abs_drift|toman }}</div>
+        <div class="small text-muted">هرچه این عدد کوچک‌تر باشد، الگوی شما دقیق‌تر یاد گرفته شده است.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-4">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-body">
+        <div class="small text-muted mb-1">وضعیت ماه‌های ارزیابی‌شده</div>
+        <div class="d-flex align-items-center gap-3 mt-2">
+          <div>
+            <span class="badge bg-success-subtle text-success fs-6 px-3 py-2">{{ in_band_count }}</span>
+            <div class="small text-muted mt-1">درون بازه</div>
+          </div>
+          <div>
+            <span class="badge bg-danger-subtle text-danger fs-6 px-3 py-2">{{ out_band_count }}</span>
+            <div class="small text-muted mt-1">خارج از بازه</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- فرم ثبت خودکار ارزیابی از آخرین شبیه‌سازی -->
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-white py-3">
+    <h6 class="fw-bold mb-0">
+      <i class="bi bi-magic text-primary me-1"></i>
+      ثبت خودکار ارزیابی ماه از روی آخرین شبیه‌سازی مسیر فعال
+    </h6>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{% url 'accounts:audit_generate' %}" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1" for="{{ generate_form.jalali_year.id_for_label }}">سال جلالی</label>
+        {{ generate_form.jalali_year }}
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1" for="{{ generate_form.jalali_month.id_for_label }}">ماه جلالی</label>
+        {{ generate_form.jalali_month }}
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1" for="{{ generate_form.actual_balance.id_for_label }}">موجودی واقعی (تومان)</label>
+        {{ generate_form.actual_balance }}
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold mb-1" for="{{ generate_form.drift_reason.id_for_label }}">علت اختلاف (اختیاری)</label>
+        {{ generate_form.drift_reason }}
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-sm btn-primary w-100">
+          <i class="bi bi-check2-circle me-1"></i>ثبت ارزیابی
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- نمودار مقایسهٔ بازهٔ پیش‌بینی در برابر نقطهٔ واقعیت -->
+{% if total_count %}
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-white py-3">
+    <h6 class="fw-bold mb-0">
+      <i class="bi bi-bar-chart-line text-primary me-1"></i>
+      نمودار بازهٔ پیش‌بینی (p10 تا p90) در برابر نقطهٔ واقعیت
+    </h6>
+  </div>
+  <div class="card-body">
+    <div style="position: relative; min-height: 300px;">
+      <canvas id="accuracyChart"></canvas>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- جدول ماه‌به‌ماه ارزیابی‌ها -->
+<div class="card border-0 shadow-sm">
+  <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+    <h6 class="fw-bold mb-0">جدول ارزیابی‌های ماه‌به‌ماه جلالی</h6>
+    <span class="badge bg-light text-dark border">{{ total_count }} ماه</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead class="table-light small">
+        <tr>
+          <th>ماه جلالی</th>
+          <th>بازهٔ پیش‌بینی (p10 تا p90)</th>
+          <th>میانه (p50)</th>
+          <th>موجودی واقعی</th>
+          <th>اختلاف از p50</th>
+          <th class="text-center">نتیجه</th>
+          <th>علت اصلی اختلاف</th>
+          <th class="text-end">اقدام‌ها</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in audit_rows %}
+        {% with a=row.audit %}
+        <tr>
+          <td>
+            <div class="fw-bold">{{ row.month_label }}</div>
+            {% if a.scenario %}
+            <div class="small text-muted">{{ a.scenario.title }}</div>
+            {% endif %}
+          </td>
+          <td class="small">
+            <div>بدبینانه: {{ a.predicted_p10|toman }}</div>
+            <div>خوش‌بینانه: {{ a.predicted_p90|toman }}</div>
+          </td>
+          <td class="small fw-semibold text-primary">{{ a.predicted_p50|toman }}</td>
+          <td class="fw-bold">{{ a.actual_balance|toman }}</td>
+          <td class="small fw-semibold {% if row.diff_from_p50 >= 0 %}text-success{% else %}text-danger{% endif %}">
+            {% if row.diff_from_p50 > 0 %}+{% endif %}{{ row.diff_from_p50|toman }}
+          </td>
+          <td class="text-center">
+            {% if a.in_confidence_band %}
+            <span class="badge bg-success-subtle text-success border border-success-subtle">
+              <i class="bi bi-check-circle me-1"></i>درون بازه
+            </span>
+            {% else %}
+            <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+              <i class="bi bi-exclamation-circle me-1"></i>خارج از بازه
+            </span>
+            {% endif %}
+          </td>
+          <td class="small text-muted">{{ a.drift_reason|default:"—" }}</td>
+          <td class="text-end text-nowrap">
+            <a href="{% url 'accounts:audit_edit' a.pk %}" class="btn btn-sm btn-outline-secondary" title="ویرایش">
+              <i class="bi bi-pencil"></i>
+            </a>
+            <form
+              method="post"
+              action="{% url 'accounts:audit_delete' a.pk %}"
+              class="d-inline js-confirm-delete"
+              data-title="حذف ارزیابی دقت"
+              data-text="آیا از حذف ارزیابی ماه {{ row.month_label }} مطمئن هستید؟"
+              data-confirm-text="بله، حذف شود"
+            >
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-danger" title="حذف">
+                <i class="bi bi-trash"></i>
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endwith %}
+        {% empty %}
+        <tr>
+          <td colspan="8" class="text-center text-muted py-5">
+            هنوز ارزیابی ماهانه‌ای ثبت نشده است. از فرم بالا اولین ماه را ثبت کنید.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{ audit_chart|json_script:"accuracy-chart-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  const el = document.getElementById("accuracy-chart-data");
+  const canvas = document.getElementById("accuracyChart");
+  if (!el || !canvas || typeof Chart === "undefined") return;
+
+  const d = JSON.parse(el.textContent);
+  if (!d.labels || !d.labels.length) return;
+
+  const pointColors = d.in_band.map(ok => ok ? "#198754" : "#dc3545");
+
+  new Chart(canvas, {
+    type: "line",
+    data: {
+      labels: d.labels,
+      datasets: [
+        {
+          label: "سقف پیش‌بینی (p90)",
+          data: d.p90,
+          borderColor: "rgba(13, 110, 253, 0.35)",
+          backgroundColor: "rgba(13, 110, 253, 0.08)",
+          borderWidth: 1.5,
+          borderDash: [4, 4],
+          pointRadius: 2,
+          fill: false,
+          tension: 0.25,
+        },
+        {
+          label: "کف پیش‌بینی (p10)",
+          data: d.p10,
+          borderColor: "rgba(13, 110, 253, 0.35)",
+          backgroundColor: "rgba(13, 110, 253, 0.14)",
+          borderWidth: 1.5,
+          borderDash: [4, 4],
+          pointRadius: 2,
+          fill: "-1",
+          tension: 0.25,
+        },
+        {
+          label: "میانه پیش‌بینی (p50)",
+          data: d.p50,
+          borderColor: "#0d6efd",
+          borderWidth: 2,
+          borderDash: [6, 3],
+          pointRadius: 3,
+          fill: false,
+          tension: 0.25,
+        },
+        {
+          label: "موجودی واقعی ثبت‌شده",
+          data: d.actual,
+          borderColor: "#198754",
+          backgroundColor: pointColors,
+          pointBackgroundColor: pointColors,
+          pointBorderColor: "#ffffff",
+          pointBorderWidth: 2,
+          pointRadius: 6,
+          pointHoverRadius: 8,
+          borderWidth: 3,
+          fill: false,
+          tension: 0.2,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { font: { family: "Vazirmatn, sans-serif" } },
+        },
+        tooltip: {
+          rtl: true,
+          titleFont: { family: "Vazirmatn, sans-serif" },
+          bodyFont: { family: "Vazirmatn, sans-serif" },
+          callbacks: {
+            label: ctx => `${ctx.dataset.label}: ${Number(ctx.parsed.y).toLocaleString("fa-IR")} تومان`,
+          },
+        },
+      },
+      scales: {
+        x: { ticks: { font: { family: "Vazirmatn, sans-serif" } } },
+        y: {
+          ticks: {
+            font: { family: "Vazirmatn, sans-serif" },
+            callback: v => Number(v).toLocaleString("fa-IR") + " ت",
+          },
+        },
+      },
+    },
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,69 @@
+{% extends "accounts/base.html" %}
+
+{% block title %}ویرایش بررسی خرید | همزاد{% endblock %}
+{% block page_title %}ویرایش و ارزیابی مجدد خرید{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-7">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h5 class="fw-bold mb-0">
+        <i class="bi bi-pencil-square text-primary me-1"></i>
+        ویرایش «{{ purchase.title }}»
+      </h5>
+      <a href="{% url 'accounts:purchase_check' %}" class="btn btn-sm btn-outline-secondary">
+        <i class="bi bi-arrow-right me-1"></i>بازگشت
+      </a>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+      <div class="card-body p-4">
+        <form method="post" novalidate>
+          {% csrf_token %}
+          <div class="row g-3">
+            <div class="col-12">
+              <label class="form-label fw-semibold" for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+              {{ form.title }}
+              {% if form.title.errors %}<div class="text-danger small mt-1">{{ form.title.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.amount.id_for_label }}">{{ form.amount.label }}</label>
+              <div class="input-group">
+                {{ form.amount }}
+                <span class="input-group-text">تومان</span>
+              </div>
+              {% if form.amount.errors %}<div class="text-danger small mt-1">{{ form.amount.errors.0 }}</div>{% endif %}
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.installment_months.id_for_label }}">
+                {{ form.installment_months.label }}
+              </label>
+              {{ form.installment_months }}
+              {% if form.installment_months.errors %}
+              <div class="text-danger small mt-1">{{ form.installment_months.errors.0 }}</div>
+              {% endif %}
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.category.id_for_label }}">{{ form.category.label }}</label>
+              {{ form.category }}
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold" for="{{ form.impacted_goal.id_for_label }}">
+                {{ form.impacted_goal.label }}
+              </label>
+              {{ form.impacted_goal }}
+            </div>
+          </div>
+
+          <div class="d-flex justify-content-end gap-2 mt-4">
+            <a href="{% url 'accounts:purchase_check' %}" class="btn btn-outline-secondary">انصراف</a>
+            <button type="submit" class="btn btn-primary px-4">
+              <i class="bi bi-arrow-repeat me-1"></i>ذخیره و ارزیابی مجدد
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
