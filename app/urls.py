@@ -89,4 +89,25 @@ urlpatterns = [
     path("planning/goals/<int:pk>/reorder/", views.goal_reorder_view, name="goal_reorder"),
     path("planning/goals/<int:pk>/status/", views.goal_status_view, name="goal_status"),
     path("planning/goals/<int:pk>/delete/", views.goal_delete_view, name="goal_delete"),
+
+    # --- گام ۷: جهان‌های موازی مالی، آینهٔ تورم و آزمون ضربهٔ زندگی ---
+    path("scenarios/", views.scenario_compare_view, name="scenario_compare"),
+    path("scenarios/create/", views.scenario_create_view, name="scenario_create"),
+    path("scenarios/<int:pk>/", views.scenario_detail_view, name="scenario_detail"),
+    path("scenarios/<int:pk>/edit/", views.scenario_edit_view, name="scenario_edit"),
+    path("scenarios/<int:pk>/select/", views.scenario_select_view, name="scenario_select"),
+    path("scenarios/<int:pk>/clone/", views.scenario_clone_view, name="scenario_clone"),
+    path("scenarios/<int:pk>/delete/", views.scenario_delete_view, name="scenario_delete"),
+    path("scenarios/<int:pk>/rerun/", views.scenario_rerun_view, name="scenario_rerun"),
+    path("scenarios/<int:pk>/apply-budgets/", views.scenario_apply_budgets_view, name="scenario_apply_budgets"),
+
+    path("scenarios/<int:scenario_pk>/actions/create/", views.scenario_action_create_view, name="scenario_action_create"),
+    path("scenarios/<int:scenario_pk>/actions/<int:pk>/edit/", views.scenario_action_edit_view, name="scenario_action_edit"),
+    path("scenarios/<int:scenario_pk>/actions/<int:pk>/delete/", views.scenario_action_delete_view, name="scenario_action_delete"),
+
+    path("scenarios/<int:scenario_pk>/events/create/", views.scenario_event_create_view, name="scenario_event_create"),
+    path("scenarios/<int:scenario_pk>/events/preset/", views.scenario_event_preset_view, name="scenario_event_preset"),
+    path("scenarios/<int:scenario_pk>/events/<int:pk>/edit/", views.scenario_event_edit_view, name="scenario_event_edit"),
+    path("scenarios/<int:scenario_pk>/events/<int:pk>/delete/", views.scenario_event_delete_view, name="scenario_event_delete"),
+    path("scenarios/<int:scenario_pk>/add-insurance/<int:product_pk>/", views.scenario_add_insurance_view, name="scenario_add_insurance"),
 ]
