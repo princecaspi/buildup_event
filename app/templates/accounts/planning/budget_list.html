@@ -1,0 +1,163 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}بودجه ماهانه ({{ data.month_label }}) — همزاد{% endblock %}
+{% block page_title %}بودجه‌بندی ماهانه (جلالی){% endblock %}
+
+{% block content %}
+<!-- انتخابگر ماه جلالی -->
+<div class="glass-card p-3 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div class="d-flex align-items-center gap-2">
+    <a href="?jyear={{ prev_y }}&jmonth={{ prev_m }}" class="btn btn-sm btn-glass" title="ماه قبل">
+      <i class="bi bi-chevron-right"></i>
+    </a>
+    <span class="fw-bold text-white px-2">{{ data.month_label }}</span>
+    <a href="?jyear={{ next_y }}&jmonth={{ next_m }}" class="btn btn-sm btn-glass" title="ماه بعد">
+      <i class="bi bi-chevron-left"></i>
+    </a>
+    {% if not is_current_month %}
+      <a href="{% url 'accounts:budget_list' %}" class="btn btn-sm btn-outline-light border-glass">ماه جاری</a>
+    {% endif %}
+  </div>
+
+  <form method="get" class="d-flex flex-wrap align-items-center gap-2 m-0">
+    <select name="jmonth" class="form-select form-select-sm w-auto">
+      {% for m_num, m_name in months %}
+        <option value="{{ m_num }}" {% if data.jm == m_num %}selected{% endif %}>{{ m_name }}</option>
+      {% endfor %}
+    </select>
+    <select name="jyear" class="form-select form-select-sm w-auto">
+      {% for y in years %}
+        <option value="{{ y }}" {% if data.jy == y %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-glass">نمایش</button>
+    <a href="{% url 'accounts:budget_create' %}" class="btn btn-sm btn-accent">
+      <i class="bi bi-plus-lg me-1"></i>افزودن سقف بودجه
+    </a>
+  </form>
+</div>
+
+<!-- کارت خلاصه کل ماه -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">جمع سقف‌های بودجه</div>
+      <div class="fs-5 fw-bold text-white mt-1">{{ data.total_limit|toman }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">خرج واقعی دسته‌های بودجه‌دار</div>
+      <div class="fs-5 fw-bold text-warning mt-1">{{ data.total_spent_budgeted|toman }}</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">باقی‌مانده / مازاد بودجه</div>
+      <div class="fs-5 fw-bold {% if data.total_remaining >= 0 %}text-accent{% else %}text-danger{% endif %} mt-1">
+        {{ data.total_remaining|toman }}
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="glass-card p-3 h-100">
+      <div class="x-small text-teal-muted">کل خرج واقعی {{ data.month_label }}</div>
+      <div class="fs-5 fw-bold text-info mt-1">{{ data.total_all_out|toman }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- نوارهای پیشرفت هر بودجه -->
+<div class="row g-3 mb-4">
+  {% for row in data.rows %}
+  <div class="col-md-6">
+    <div class="glass-card p-4 h-100">
+      <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
+        <div class="d-flex align-items-center gap-2">
+          <div class="rounded-3 text-accent"
+               style="width:40px;height:40px;background:rgba(136,195,74,0.12);display:grid;place-items:center;">
+            <i class="bi {{ row.budget.category.icon|default:'bi-pie-chart' }} fs-5"></i>
+          </div>
+          <div>
+            <h3 class="h6 fw-bold text-white mb-0">{{ row.budget.category.name }}</h3>
+            <span class="x-small text-teal-muted">هشدار در {{ row.budget.alert_threshold_pct }}٪ سقف</span>
+          </div>
+        </div>
+        <div class="d-flex align-items-center gap-1">
+          <span class="badge bg-{{ row.status }}-subtle text-{{ row.status }} border border-{{ row.status }}-subtle">
+            {{ row.status_label }} ({{ row.pct }}٪)
+          </span>
+          <a href="{% url 'accounts:budget_edit' pk=row.budget.pk %}" class="btn btn-sm btn-glass" title="ویرایش">
+            <i class="bi bi-pencil"></i>
+          </a>
+          <button type="button"
+                  class="btn btn-sm btn-outline-danger js-confirm-delete"
+                  data-url="{% url 'accounts:budget_delete' pk=row.budget.pk %}"
+                  data-title="حذف بودجهٔ «{{ row.budget.category.name }}»؟"
+                  data-text="تراکنش‌ها حفظ می‌شوند و فقط سقف ماهانه این دسته حذف می‌شود."
+                  title="حذف">
+            <i class="bi bi-trash"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="progress my-3" style="height: 10px; background: rgba(255,255,255,0.08);">
+        <div class="progress-bar bg-{{ row.status }}" style="width: {{ row.bar_pct }}%;"></div>
+      </div>
+
+      <div class="d-flex justify-content-between small">
+        <div>
+          <span class="text-teal-muted">خرج شده:</span>
+          <strong class="text-white">{{ row.spent|toman }}</strong>
+          <span class="text-teal-muted">از {{ row.budget.monthly_limit|toman }}</span>
+        </div>
+        <div class="fw-bold {% if row.remaining >= 0 %}text-accent{% else %}text-danger{% endif %}">
+          {% if row.remaining >= 0 %}
+            {{ row.remaining|toman }} مانده
+          {% else %}
+            {{ row.remaining|toman }} مازاد!
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% empty %}
+  <div class="col-12">
+    <div class="glass-card p-5 text-center">
+      <i class="bi bi-pie-chart display-4 text-teal-muted mb-3 d-block"></i>
+      <h3 class="h6 fw-bold text-white">هنوز سقف بودجه‌ای تعریف نکرده‌اید</h3>
+      <p class="small text-teal-muted mb-3">برای دسته‌های پرخرج مثل رستوران یا خرید شخصی سقف ماهانه بگذارید تا همزاد پیش از عبور هشدار دهد.</p>
+      <a href="{% url 'accounts:budget_create' %}" class="btn btn-accent">
+        <i class="bi bi-plus-lg me-1"></i>تعریف اولین بودجه
+      </a>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- دسته‌های بدون بودجه که در این ماه خرج داشته‌اند -->
+{% if data.unbudgeted_rows %}
+<div class="glass-card p-4">
+  <h2 class="h6 fw-bold text-white mb-3">دسته‌های بدون سقف بودجه در {{ data.month_label }}</h2>
+  <div class="row g-2">
+    {% for u in data.unbudgeted_rows %}
+    <div class="col-md-6 col-lg-4">
+      <div class="p-3 rounded-4 border border-glass d-flex align-items-center justify-content-between gap-2"
+           style="background: rgba(4, 20, 33, 0.5);">
+        <div>
+          <div class="small fw-semibold text-white">
+            <i class="bi {{ u.category.icon|default:'bi-tag' }} text-accent me-1"></i>{{ u.category.name }}
+          </div>
+          <div class="x-small text-teal-muted">{{ u.spent|toman }}</div>
+        </div>
+        <a href="{% url 'accounts:budget_create' %}?category={{ u.category.pk }}" class="btn btn-sm btn-glass text-nowrap">
+          <i class="bi bi-plus-lg me-1"></i>تعریف سقف
+        </a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
