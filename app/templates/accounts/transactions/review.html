@@ -1,0 +1,173 @@
+{% extends "accounts/base.html" %}
+{% load hamzad_tags %}
+
+{% block title %}برای چه بود؟ — همزاد{% endblock %}
+{% block page_title %}صف پاسخ سریع «برای چه بود؟»{% endblock %}
+
+{% block content %}
+<div class="glass-card p-3 p-md-4 mb-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
+  <div>
+    <h2 class="h6 fw-bold text-white mb-1">
+      <i class="bi bi-patch-question-fill text-warning me-1"></i>
+      تراکنش‌های نیازمند تعیین تکلیف (<span id="review-remaining-count">{{ pending_txs|length }}</span> مورد)
+    </h2>
+    <p class="x-small text-teal-muted mb-0">
+      هر پاسخی که اینجا می‌دهید با روشن بودن سوییچ «یاد بگیر» به حافظهٔ همزاد اضافه می‌شود تا دفعهٔ بعد خودکار تشخیص دهد.
+    </p>
+  </div>
+  <a href="{% url 'accounts:transaction_list' %}" class="btn btn-glass btn-sm">مشاهده همهٔ تراکنش‌ها</a>
+</div>
+
+<div id="review-cards-container" class="row g-3">
+  {% for tx in pending_txs %}
+  <div class="col-lg-6 review-card-col" data-tx-id="{{ tx.pk }}">
+    <div class="glass-card p-4 h-100">
+      <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+        <div>
+          <span class="badge {% if tx.direction == 'in' %}bg-success-subtle text-success{% else %}bg-danger-subtle text-danger{% endif %} mb-1">
+            {{ tx.get_direction_display }} • {{ tx.account.title }}
+          </span>
+          <h3 class="h6 fw-bold text-white mb-0">{{ tx.merchant|default:"پذیرنده نامشخص" }}</h3>
+          <div class="x-small text-teal-muted mt-1">{{ tx.description }}</div>
+        </div>
+        <div class="text-end text-nowrap">
+          <div class="fs-5 fw-bold {% if tx.direction == 'in' %}text-success{% else %}text-danger{% endif %}">
+            {{ tx.amount|toman }}
+          </div>
+          <div class="x-small text-teal-muted" dir="ltr">{{ tx.occurred_at|jdatetime }}</div>
+        </div>
+      </div>
+
+      <form class="js-review-form" data-url="{% url 'accounts:transaction_review_resolve' pk=tx.pk %}">
+        <div class="mb-3">
+          <div class="x-small text-teal-muted mb-2">این تراکنش برای چه بود؟ یک دسته انتخاب کنید:</div>
+          <div class="d-flex flex-wrap gap-1 mb-2">
+            {% if tx.direction == 'out' %}
+              {% for cat in out_categories %}
+                <button type="button"
+                        class="btn btn-sm btn-glass js-quick-cat {% if tx.category_id == cat.pk %}active border-success text-accent{% endif %}"
+                        data-cat-id="{{ cat.pk }}">
+                  <i class="bi {{ cat.icon|default:'bi-tag' }} me-1"></i>{{ cat.name }}
+                </button>
+              {% endfor %}
+            {% else %}
+              {% for cat in in_categories %}
+                <button type="button"
+                        class="btn btn-sm btn-glass js-quick-cat {% if tx.category_id == cat.pk %}active border-success text-accent{% endif %}"
+                        data-cat-id="{{ cat.pk }}">
+                  <i class="bi {{ cat.icon|default:'bi-cash-stack' }} me-1"></i>{{ cat.name }}
+                </button>
+              {% endfor %}
+            {% endif %}
+          </div>
+          <input type="hidden" name="category_id" value="{{ tx.category_id|default:'' }}">
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-sm-6">
+            <input type="text" name="merchant" value="{{ tx.merchant }}" class="form-control form-control-sm"
+                   placeholder="نام پذیرنده / نشانه یادگیری">
+          </div>
+          <div class="col-sm-6">
+            <input type="text" name="note" value="{{ tx.note }}" class="form-control form-control-sm"
+                   placeholder="یادداشت کوتاه (اختیاری)">
+          </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top border-glass">
+          <div class="d-flex flex-wrap gap-3">
+            <label class="form-check form-switch m-0 x-small text-accent">
+              <input class="form-check-input" type="checkbox" name="learn_rule" value="1" checked>
+              <span class="form-check-label">برای دفعهٔ بعد یاد بگیر</span>
+            </label>
+            <label class="form-check form-switch m-0 x-small text-teal-muted">
+              <input class="form-check-input" type="checkbox" name="is_internal_transfer" value="1">
+              <span class="form-check-label">انتقال داخلی خودم بود</span>
+            </label>
+          </div>
+          <button type="submit" class="btn btn-accent btn-sm px-3">
+            <i class="bi bi-check2 me-1"></i>تأیید و ثبت
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div id="review-empty-state" class="glass-card p-5 text-center {% if pending_txs %}d-none{% endif %}">
+  <i class="bi bi-check-circle-fill display-4 text-accent mb-3 d-block"></i>
+  <h3 class="h5 fw-bold text-white">همهٔ تراکنش‌ها شفاف‌سازی شدند!</h3>
+  <p class="small text-teal-muted mb-3">در حال حاضر هیچ تراکنش مبهمی برای بررسی باقی نمانده است.</p>
+  <a href="{% url 'accounts:transaction_list' %}" class="btn btn-accent">بازگشت به لیست تراکنش‌ها</a>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const csrfInput = document.querySelector('#global-delete-form input[name="csrfmiddlewaretoken"]');
+
+  // انتخاب سریع دسته با کلیک روی دکمه‌ها
+  document.addEventListener("click", function (e) {
+    const btn = e.target.closest(".js-quick-cat");
+    if (!btn) return;
+    const form = btn.closest(".js-review-form");
+    form.querySelectorAll(".js-quick-cat").forEach((b) => b.classList.remove("active", "border-success", "text-accent"));
+    btn.classList.add("active", "border-success", "text-accent");
+    form.querySelector('input[name="category_id"]').value = btn.dataset.catId;
+  });
+
+  // ارسال AJAX بدون رفرش صفحه
+  document.querySelectorAll(".js-review-form").forEach((form) => {
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const cardCol = form.closest(".review-card-col");
+      const formData = new FormData(form);
+
+      submitBtn.disabled = true;
+      try {
+        const resp = await fetch(form.dataset.url, {
+          method: "POST",
+          headers: { "X-CSRFToken": csrfInput ? csrfInput.value : "" },
+          body: formData,
+        });
+        const data = await resp.json();
+        if (!data.ok) {
+          window.HamzadUI.toast("warning", data.error || "خطا در ثبت اطلاعات.");
+          submitBtn.disabled = false;
+          return;
+        }
+
+        window.HamzadUI.toast("success", data.message);
+        cardCol.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+        cardCol.style.opacity = "0";
+        cardCol.style.transform = "scale(0.96)";
+        setTimeout(() => {
+          cardCol.remove();
+          const countEl = document.getElementById("review-remaining-count");
+          if (countEl) countEl.textContent = data.remaining_count;
+
+          // به‌روزرسانی بج منوی کناری
+          document.querySelectorAll('.hamzad-sidebar .badge.bg-warning').forEach((badge) => {
+            if (data.remaining_count > 0) {
+              badge.textContent = data.remaining_count;
+            } else {
+              badge.remove();
+            }
+          });
+
+          if (data.remaining_count === 0) {
+            document.getElementById("review-empty-state").classList.remove("d-none");
+          }
+        }, 260);
+      } catch (err) {
+        window.HamzadUI.toast("error", "خطا در ارتباط با سرور.");
+        submitBtn.disabled = false;
+      }
+    });
+  });
+});
+</script>
+{% endblock %}

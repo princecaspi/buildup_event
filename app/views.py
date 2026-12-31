@@ -4,10 +4,14 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
+import datetime
+import re
+
 from django.core.cache import cache
+from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Q
-from django.http import JsonResponse
+from django.db.models import Count, Q, Sum
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -17,6 +21,7 @@ from .forms import (
     BankAccountForm,
     CategoryForm,
     CodeForm,
+    CsvImportForm,
     FinancialProfileForm,
     MerchantRuleForm,
     OnboardingAccountFormSet,
@@ -26,17 +31,34 @@ from .forms import (
     PhoneForm,
     ProfileForm,
     RegisterForm,
+    SmsImportForm,
+    TransactionFilterForm,
+    TransactionForm,
 )
 from .models import (
     BankAccount,
     Category,
     Consent,
+    DataSource,
     Direction,
     FinancialProfile,
     Goal,
     MerchantRule,
+    RawRecord,
+    Transaction,
     User,
+    aware_start_of_day,
     normalize_persian,
+)
+from .services.ingestion import (
+    apply_balance_delta,
+    categorize_transaction,
+    detect_internal_transfer,
+    import_statement_csv,
+    ingest_raw_record,
+    match_recurring_item,
+    retry_raw_record,
+    simulate_bank_api_sync,
 )
 
 from .otp import send_otp, verify_otp
@@ -816,3 +838,447 @@ def rule_test_api_view(request):
             "all_matches": serialized,
         }
     )
+# ==================== ویوهای گام ۴: تراکنش‌ها، صف «برای چه بود؟» و مرکز ورود داده ====================
+
+
+def _learn_merchant_rule_from_tx(user, tx: Transaction, category: Category | None):
+    """ثبت یا به‌روزرسانی قانون پذیرنده از روی انتخاب کاربر."""
+    if not category:
+        return
+    raw_kw = (tx.merchant or tx.description or "").strip()
+    kw = normalize_persian(raw_kw)[:100]
+    if len(kw) < 2:
+        return
+    rule, created = MerchantRule.objects.get_or_create(
+        user=user,
+        keyword=kw,
+        direction=tx.direction,
+        defaults={"category": category, "hit_count": 1},
+    )
+    if not created and rule.category_id != category.pk:
+        rule.category = category
+        rule.save(update_fields=["category"])
+
+
+@login_required
+def transaction_list_view(request):
+    filter_form = TransactionFilterForm(request.GET or None, user=request.user)
+    qs = (
+        Transaction.objects.for_user(request.user)
+        .select_related("account", "category", "recurring_item")
+        .order_by("-occurred_at", "-id")
+    )
+
+    if filter_form.is_valid():
+        cd = filter_form.cleaned_data
+        q = (cd.get("q") or "").strip()
+        if q:
+            norm_q = normalize_persian(q)
+            qs = qs.filter(
+                Q(merchant__icontains=q)
+                | Q(merchant__icontains=norm_q)
+                | Q(description__icontains=q)
+                | Q(note__icontains=q)
+            )
+        if cd.get("account"):
+            qs = qs.filter(account=cd["account"])
+        if cd.get("category"):
+            qs = qs.filter(category=cd["category"])
+        if cd.get("direction"):
+            qs = qs.filter(direction=cd["direction"])
+        if cd.get("needs_review_only"):
+            qs = qs.filter(needs_review=True)
+        if cd.get("hide_transfers"):
+            qs = qs.real_flow()
+
+        date_from, date_to = cd.get("date_from"), cd.get("date_to")
+        if date_from or date_to:
+            if date_from:
+                qs = qs.filter(occurred_at__gte=aware_start_of_day(date_from))
+            if date_to:
+                next_day = date_to + datetime.timedelta(days=1)
+                qs = qs.filter(occurred_at__lt=aware_start_of_day(next_day))
+        elif cd.get("jyear") and cd.get("jmonth"):
+            qs = qs.in_jalali_month(int(cd["jyear"]), int(cd["jmonth"]))
+        elif cd.get("jyear"):
+            qs = qs.in_jalali_year(int(cd["jyear"]))
+
+    # خلاصه مالی دوره با حذف انتقال‌های داخلی
+    real_qs = qs.real_flow()
+    agg = real_qs.aggregate(
+        total_in=Sum("amount", filter=Q(direction=Direction.IN)),
+        total_out=Sum("amount", filter=Q(direction=Direction.OUT)),
+    )
+    total_in = agg["total_in"] or 0
+    total_out = agg["total_out"] or 0
+    summary = {
+        "total_in": total_in,
+        "total_out": total_out,
+        "net": total_in - total_out,
+        "count": qs.count(),
+    }
+
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+
+    return render(
+        request,
+        "accounts/transactions/list.html",
+        {
+            "filter_form": filter_form,
+            "page_obj": page_obj,
+            "summary": summary,
+            "query_string": query_params.urlencode(),
+        },
+    )
+
+
+@login_required
+def transaction_create_view(request):
+    if not request.user.bank_accounts.exists():
+        messages.warning(request, "ابتدا حداقل یک حساب بانکی یا نقدی بسازید.")
+        return redirect("accounts:account_create")
+
+    form = TransactionForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            tx = form.save(commit=False)
+            tx.occurred_at = form.cleaned_data["occurred_at"]
+            tx.source = DataSource.MANUAL
+
+            if tx.category:
+                tx.categorized_by = Transaction.CategorizedBy.USER
+                tx.confidence = 100
+                tx.needs_review = False
+            else:
+                cat, cat_by, conf = categorize_transaction(
+                    request.user, tx.direction, tx.merchant, tx.description
+                )
+                tx.category = cat
+                tx.categorized_by = cat_by
+                tx.confidence = conf
+                tx.needs_review = (conf < 75) or (cat is None)
+
+            tx.recurring_item = match_recurring_item(
+                request.user, tx.direction, tx.amount, tx.occurred_at
+            )
+            tx.save()
+
+            if not tx.is_internal_transfer:
+                detect_internal_transfer(tx)
+
+            apply_balance_delta(tx.account, tx.direction, tx.amount, sign=1)
+
+            if form.cleaned_data.get("learn_rule") and tx.category:
+                _learn_merchant_rule_from_tx(request.user, tx, tx.category)
+
+        messages.success(request, "تراکنش با موفقیت ثبت و موجودی حساب به‌روزرسانی شد.")
+        next_url = request.POST.get("next") or request.GET.get("next")
+        if next_url and next_url.startswith("/"):
+            return redirect(next_url)
+        return redirect("accounts:transaction_list")
+
+    return render(
+        request,
+        "accounts/transactions/form.html",
+        {"form": form, "is_edit": False},
+    )
+
+
+@login_required
+def transaction_edit_view(request, pk: int):
+    tx = get_object_or_404(Transaction, pk=pk, account__user=request.user)
+    old_account = tx.account
+    old_direction = tx.direction
+    old_amount = tx.amount
+    old_category_id = tx.category_id
+
+    form = TransactionForm(request.POST or None, instance=tx, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            # برگرداندن اثر قبلی روی حساب قبلی
+            apply_balance_delta(old_account, old_direction, old_amount, sign=-1)
+
+            updated = form.save(commit=False)
+            updated.occurred_at = form.cleaned_data["occurred_at"]
+
+            if updated.category_id and (updated.category_id != old_category_id or updated.needs_review):
+                updated.categorized_by = Transaction.CategorizedBy.USER
+                updated.confidence = 100
+                updated.needs_review = False
+
+            if not updated.is_internal_transfer and updated.transfer_pair_id:
+                pair = updated.transfer_pair
+                updated.transfer_pair = None
+                pair.transfer_pair = None
+                pair.is_internal_transfer = False
+                pair.save(update_fields=["transfer_pair", "is_internal_transfer"])
+
+            updated.save()
+
+            # اعمال اثر جدید روی حساب جدید (اگر همان حساب باشد، reload برای دقت موجودی)
+            target_account = BankAccount.objects.get(pk=updated.account_id)
+            apply_balance_delta(target_account, updated.direction, updated.amount, sign=1)
+
+            if form.cleaned_data.get("learn_rule") and updated.category:
+                _learn_merchant_rule_from_tx(request.user, updated, updated.category)
+
+        messages.success(request, "تغییرات تراکنش ذخیره شد.")
+        return redirect("accounts:transaction_list")
+
+    return render(
+        request,
+        "accounts/transactions/form.html",
+        {"form": form, "tx": tx, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def transaction_delete_view(request, pk: int):
+    tx = get_object_or_404(Transaction, pk=pk, account__user=request.user)
+    with transaction.atomic():
+        apply_balance_delta(tx.account, tx.direction, tx.amount, sign=-1)
+        if tx.transfer_pair_id:
+            pair = tx.transfer_pair
+            tx.transfer_pair = None
+            tx.save(update_fields=["transfer_pair"])
+            pair.transfer_pair = None
+            pair.is_internal_transfer = False
+            pair.save(update_fields=["transfer_pair", "is_internal_transfer"])
+        tx.delete()
+
+    messages.warning(request, "تراکنش حذف شد و اثر آن به موجودی حساب برگشت.")
+    return redirect("accounts:transaction_list")
+
+
+@login_required
+@require_POST
+def transaction_toggle_transfer_view(request, pk: int):
+    tx = get_object_or_404(Transaction, pk=pk, account__user=request.user)
+    with transaction.atomic():
+        if tx.is_internal_transfer:
+            if tx.transfer_pair_id:
+                pair = tx.transfer_pair
+                tx.transfer_pair = None
+                pair.transfer_pair = None
+                pair.is_internal_transfer = False
+                pair.save(update_fields=["transfer_pair", "is_internal_transfer"])
+            tx.is_internal_transfer = False
+            tx.save(update_fields=["is_internal_transfer", "transfer_pair"])
+            messages.info(request, "تراکنش از حالت انتقال داخلی خارج شد.")
+        else:
+            tx.is_internal_transfer = True
+            tx.needs_review = False
+            tx.save(update_fields=["is_internal_transfer", "needs_review"])
+            messages.success(request, "تراکنش به عنوان انتقال داخلی علامت‌گذاری شد (در جمع خرج/درآمد حساب نمی‌شود).")
+    return redirect("accounts:transaction_list")
+
+
+# -------------------- صف بررسی سریع «برای چه بود؟» --------------------
+
+
+@login_required
+def transaction_review_list_view(request):
+    pending_txs = (
+        Transaction.objects.for_user(request.user)
+        .pending_review()
+        .select_related("account", "category")
+        .order_by("-occurred_at")
+    )
+    out_categories = Category.objects.filter(direction=Direction.OUT).order_by("is_essential", "name")
+    in_categories = Category.objects.filter(direction=Direction.IN).order_by("-is_essential", "name")
+
+    return render(
+        request,
+        "accounts/transactions/review.html",
+        {
+            "pending_txs": pending_txs,
+            "out_categories": out_categories,
+            "in_categories": in_categories,
+        },
+    )
+
+
+@login_required
+@require_POST
+def transaction_review_resolve_view(request, pk: int):
+    tx = get_object_or_404(Transaction, pk=pk, account__user=request.user)
+    category_id = request.POST.get("category_id")
+    note = (request.POST.get("note") or "").strip()[:255]
+    merchant = (request.POST.get("merchant") or tx.merchant or "").strip()[:100]
+    learn = request.POST.get("learn_rule") in ("1", "true", "on", "yes")
+    mark_transfer = request.POST.get("is_internal_transfer") in ("1", "true", "on", "yes")
+
+    category = None
+    if not mark_transfer:
+        if not category_id or not str(category_id).isdigit():
+            return JsonResponse({"ok": False, "error": "لطفاً یک دسته‌بندی انتخاب کنید."}, status=400)
+        category = get_object_or_404(Category, pk=int(category_id))
+
+    with transaction.atomic():
+        tx.merchant = merchant
+        tx.note = note
+        if mark_transfer:
+            tx.is_internal_transfer = True
+            tx.needs_review = False
+            tx.save(update_fields=["merchant", "note", "is_internal_transfer", "needs_review"])
+        else:
+            tx.category = category
+            tx.categorized_by = Transaction.CategorizedBy.USER
+            tx.confidence = 100
+            tx.needs_review = False
+            tx.save(update_fields=["merchant", "note", "category", "categorized_by", "confidence", "needs_review"])
+            if learn:
+                _learn_merchant_rule_from_tx(request.user, tx, category)
+
+    remaining = Transaction.objects.for_user(request.user).pending_review().count()
+    return JsonResponse(
+        {
+            "ok": True,
+            "remaining_count": remaining,
+            "message": "تأیید شد و همزاد الگوی آن را یاد گرفت." if learn and category else "تراکنش تأیید شد.",
+        }
+    )
+
+
+# -------------------- مرکز ورود داده (پیامک، API بانک، CSV و تاریخچه RawRecord) --------------------
+
+
+@login_required
+def import_center_view(request):
+    active_tab = request.GET.get("tab", "sms")
+    if active_tab not in ("sms", "api", "csv"):
+        active_tab = "sms"
+
+    user_accounts = BankAccount.objects.filter(user=request.user).order_by("-status", "title")
+    raw_records = (
+        RawRecord.objects.filter(account__user=request.user)
+        .select_related("account", "transaction")
+        .order_by("-created_at")[:50]
+    )
+
+    return render(
+        request,
+        "accounts/transactions/import_center.html",
+        {
+            "active_tab": active_tab,
+            "sms_form": SmsImportForm(user=request.user),
+            "csv_form": CsvImportForm(user=request.user),
+            "user_accounts": user_accounts,
+            "raw_records": raw_records,
+        },
+    )
+
+
+@login_required
+@require_POST
+def import_sms_view(request):
+    form = SmsImportForm(request.POST, user=request.user)
+    if not form.is_valid():
+        messages.error(request, "لطفاً حساب مقصد و متن حداقل یک پیامک را وارد کنید.")
+        return redirect(f"{redirect('accounts:import_center').url}?tab=sms")
+
+    account = form.cleaned_data["account"]
+    raw_blob = form.cleaned_data["raw_messages"].strip()
+    blocks = [b.strip() for b in re.split(r"\n\s*\n|^-{3,}$", raw_blob, flags=re.MULTILINE) if b.strip()]
+
+    counts = {"processed": 0, "merged": 0, "duplicate": 0, "failed": 0}
+    for block in blocks:
+        _, outcome = ingest_raw_record(account=account, source=DataSource.SMS, raw_text=block)
+        counts[outcome] = counts.get(outcome, 0) + 1
+
+    messages.success(
+        request,
+        f"پردازش {len(blocks)} پیامک تمام شد: "
+        f"{counts['processed']} جدید، {counts['merged']} ادغام‌شده، "
+        f"{counts['duplicate']} تکراری، {counts['failed']} ناموفق.",
+    )
+    return redirect(f"{redirect('accounts:import_center').url}?tab=sms")
+
+
+@login_required
+@require_POST
+def import_bank_api_view(request, account_id: int):
+    account = get_object_or_404(BankAccount, pk=account_id, user=request.user)
+    if account.kind == BankAccount.Kind.CASH:
+        messages.error(request, "حساب پول نقد قابلیت اتصال به API بانک ندارد.")
+        return redirect(f"{redirect('accounts:import_center').url}?tab=api")
+
+    counts = simulate_bank_api_sync(account)
+    messages.success(
+        request,
+        f"همگام‌سازی شبیه‌ساز API برای «{account.title}» انجام شد: "
+        f"{counts['processed']} تراکنش جدید، {counts['merged']} ادغام با منابع قبلی.",
+    )
+    return redirect(f"{redirect('accounts:import_center').url}?tab=api")
+
+
+@login_required
+@require_POST
+def import_csv_view(request):
+    form = CsvImportForm(request.POST, request.FILES, user=request.user)
+    if not form.is_valid():
+        messages.error(request, "لطفاً حساب مقصد و یک فایل CSV معتبر انتخاب کنید.")
+        return redirect(f"{redirect('accounts:import_center').url}?tab=csv")
+
+    account = form.cleaned_data["account"]
+    try:
+        counts = import_statement_csv(account, form.cleaned_data["csv_file"])
+        messages.success(
+            request,
+            f"صورت‌حساب پردازش شد: {counts['processed']} جدید، {counts['merged']} ادغام‌شده، "
+            f"{counts['duplicate']} تکراری، {counts['failed']} خطا.",
+        )
+    except ValueError as exc:
+        messages.error(request, str(exc))
+
+    return redirect(f"{redirect('accounts:import_center').url}?tab=csv")
+
+
+@login_required
+def import_sample_csv_view(request):
+    """دانلود فایل CSV نمونه با تاریخ جلالی برای تست سریع دمو."""
+    content = (
+        "\ufeffتاریخ,شرح,پذیرنده,واریز,برداشت,مانده\n"
+        "1405/09/05 13:20,سفارش ناهار,اسنپ فود,0,12500000,837500000\n"
+        "1405/09/06 18:10,خرید هفتگی خانه,افق کوروش,0,21000000,816500000\n"
+        "1405/09/07 10:00,تسویه پروژه جانبی,شرکت نمونه,45000000,0,861500000\n"
+    )
+    response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="hamzad_sample_statement.csv"'
+    return response
+
+
+@login_required
+@require_POST
+def raw_record_retry_view(request, pk: int):
+    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
+    _, outcome = retry_raw_record(raw)
+    if outcome in ("processed", "merged"):
+        messages.success(request, "رکورد خام با موفقیت پردازش و به تراکنش متصل شد.")
+    else:
+        messages.error(request, f"پردازش مجدد ناموفق بود: {raw.error}")
+    return redirect("accounts:import_center")
+
+
+@login_required
+@require_POST
+def raw_record_ignore_view(request, pk: int):
+    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
+    raw.status = RawRecord.Status.IGNORED
+    raw.save(update_fields=["status"])
+    messages.info(request, "رکورد خام نادیده گرفته شد.")
+    return redirect("accounts:import_center")
+
+
+@login_required
+@require_POST
+def raw_record_delete_view(request, pk: int):
+    raw = get_object_or_404(RawRecord, pk=pk, account__user=request.user)
+    raw.delete()
+    messages.warning(request, "رکورد خام از تاریخچه حذف شد.")
+    return redirect("accounts:import_center")
